@@ -73,27 +73,4 @@
             </xpath>
         </field>
     </record>
-
-    <!-- Vista hija que hereda directamente de la vista de Hikvision para ocultar hik_worked_hours -->
-    <record id="view_attendance_tree_hide_hik_worked" model="ir.ui.view">
-        <field name="name">hr.attendance.list.hide.hik.worked</field>
-        <field name="model">hr.attendance</field>
-        <field name="inherit_id" ref="hikvision_odoo_integration.view_attendance_tree"/>
-        <field name="arch" type="xml">
-            <xpath expr="//field[@name='hik_worked_hours']" position="attributes">
-                <attribute name="column_invisible">1</attribute>
-            </xpath>
-        </field>
-    </record>
-
-    <record id="view_attendance_form_hide_hik_worked" model="ir.ui.view">
-        <field name="name">hr.attendance.form.hide.hik.worked</field>
-        <field name="model">hr.attendance</field>
-        <field name="inherit_id" ref="hikvision_odoo_integration.view_attendance_form"/>
-        <field name="arch" type="xml">
-            <xpath expr="//field[@name='hik_worked_hours']" position="attributes">
-                <attribute name="invisible">1</attribute>
-            </xpath>
-        </field>
-    </record>
 </odoo>
