@@ -24,7 +24,6 @@
         <field name="name">hr.attendance.list.hikvision.breaks</field>
         <field name="model">hr.attendance</field>
         <field name="inherit_id" ref="hr_attendance.view_attendance_tree"/>
-        <field name="priority">99</field>
         <field name="arch" type="xml">
             <xpath expr="//field[@name='check_in']" position="after">
                 <field name="almuerzo_out"/>
@@ -32,12 +31,15 @@
                 <field name="comida_out"/>
                 <field name="comida_in"/>
             </xpath>
-            <xpath expr="//field[@name='hik_worked_hours']" position="attributes">
-                <attribute name="column_invisible">1</attribute>
+            <xpath expr="//field[@name='worked_hours']" position="attributes">
+                <attribute name="string">Tiempo trabajado</attribute>
+                <attribute name="widget">float_time</attribute>
+                <attribute name="sum">Total trabajado</attribute>
             </xpath>
-            <xpath expr="//field[@name='hik_worked_hours']" position="after">
+            <xpath expr="//field[@name='worked_hours']" position="before">
                 <field name="break_hours" string="Tiempo de descanso" widget="float_time" sum="Total descanso"/>
-                <field name="worked_hours" string="Tiempo trabajado" widget="float_time" sum="Total trabajado"/>
+            </xpath>
+            <xpath expr="//field[@name='worked_hours']" position="after">
                 <field name="total_hours" string="Tiempo total" widget="float_time" sum="Total general"/>
                 <field name="weekly_worked_hours" string="Horas semana" widget="float_time"/>
                 <field name="observaciones" string="Observaciones"/>
@@ -49,7 +51,6 @@
         <field name="name">hr.attendance.form.hikvision.breaks</field>
         <field name="model">hr.attendance</field>
         <field name="inherit_id" ref="hr_attendance.hr_attendance_view_form"/>
-        <field name="priority">99</field>
         <field name="arch" type="xml">
             <xpath expr="//field[@name='check_out']" position="after">
                 <field name="almuerzo_out"/>
@@ -57,16 +58,41 @@
                 <field name="comida_out"/>
                 <field name="comida_in"/>
             </xpath>
-            <xpath expr="//field[@name='hik_worked_hours']" position="attributes">
-                <attribute name="invisible">1</attribute>
+            <xpath expr="//field[@name='worked_hours']" position="attributes">
+                <attribute name="string">Tiempo trabajado</attribute>
+                <attribute name="widget">float_time</attribute>
             </xpath>
-            <xpath expr="//field[@name='hik_worked_hours']" position="after">
+            <xpath expr="//field[@name='worked_hours']" position="before">
                 <field name="break_hours" string="Tiempo de descanso" widget="float_time"/>
-                <field name="worked_hours" string="Tiempo trabajado" widget="float_time"/>
+            </xpath>
+            <xpath expr="//field[@name='worked_hours']" position="after">
                 <field name="total_hours" string="Tiempo total" widget="float_time"/>
                 <field name="weekly_worked_hours" string="Horas semana" widget="float_time"/>
                 <field name="missing_checkin_punch" string="Primer registro sin entrada" readonly="1"/>
                 <field name="observaciones" string="Observaciones"/>
+            </xpath>
+        </field>
+    </record>
+
+    <!-- Vista hija que hereda directamente de la vista de Hikvision para ocultar hik_worked_hours -->
+    <record id="view_attendance_tree_hide_hik_worked" model="ir.ui.view">
+        <field name="name">hr.attendance.list.hide.hik.worked</field>
+        <field name="model">hr.attendance</field>
+        <field name="inherit_id" ref="hikvision_odoo_integration.view_attendance_tree"/>
+        <field name="arch" type="xml">
+            <xpath expr="//field[@name='hik_worked_hours']" position="attributes">
+                <attribute name="column_invisible">1</attribute>
+            </xpath>
+        </field>
+    </record>
+
+    <record id="view_attendance_form_hide_hik_worked" model="ir.ui.view">
+        <field name="name">hr.attendance.form.hide.hik.worked</field>
+        <field name="model">hr.attendance</field>
+        <field name="inherit_id" ref="hikvision_odoo_integration.view_attendance_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//field[@name='hik_worked_hours']" position="attributes">
+                <attribute name="invisible">1</attribute>
             </xpath>
         </field>
     </record>
