@@ -10,6 +10,7 @@
 #    GENERAL PUBLIC LICENSE (AGPL v3), Version 3.
 #
 ################################################################################
+from datetime import datetime, time, timedelta
 import pytz
 from odoo import api, fields, models
 
@@ -47,10 +48,17 @@ class HikvisionLogs(models.Model):
 class HrAttendance(models.Model):
     _inherit = 'hr.attendance'
 
+    EXIT_GRACE_MINUTES = 10
+
     almuerzo_out = fields.Datetime(string='Salida Almuerzo', readonly=True)
     almuerzo_in = fields.Datetime(string='Regreso Almuerzo', readonly=True)
     comida_out = fields.Datetime(string='Salida Comida', readonly=True)
     comida_in = fields.Datetime(string='Regreso Comida', readonly=True)
+    missing_checkin_punch = fields.Datetime(
+        string='Primer registro sin entrada',
+        readonly=True,
+        help="Hora real del primer toque cuando el colaborador omitió marcar Entrada.",
+    )
 
     break_hours = fields.Float(
         string='Tiempo de descanso',
@@ -70,6 +78,124 @@ class HrAttendance(models.Model):
         store=True,
         readonly=True,
     )
+    weekly_worked_hours = fields.Float(
+        string='Horas semana',
+        compute='_compute_weekly_worked_hours',
+        store=True,
+        readonly=True,
+    )
+    observaciones = fields.Char(
+        string='Observaciones',
+        compute='_compute_observaciones',
+        store=True,
+        readonly=True,
+    )
+
+    def _get_employee_local_tz(self, employee):
+        contract = getattr(employee, 'contract_id', False)
+        calendar = employee.resource_calendar_id or (contract and contract.resource_calendar_id)
+        tz_name = (
+            employee.tz
+            or (calendar and calendar.tz)
+            or self.env.user.tz
+            or 'America/Mexico_City'
+        )
+        try:
+            return pytz.timezone(tz_name)
+        except pytz.UnknownTimeZoneError:
+            return pytz.timezone('America/Mexico_City')
+
+    def _get_employee_calendar(self, employee):
+        contract = getattr(employee, 'contract_id', False)
+        return employee.resource_calendar_id or (contract and contract.resource_calendar_id)
+
+    def _float_hour_to_naive_utc(self, base_date, hour_float, local_tz):
+        total_seconds = int(round(hour_float * 3600.0))
+        days_offset, rem_seconds = divmod(total_seconds, 86400)
+        hours, rem_seconds = divmod(rem_seconds, 3600)
+        minutes, seconds = divmod(rem_seconds, 60)
+        target_date = base_date + timedelta(days=days_offset)
+        naive_local = datetime.combine(target_date, time(hours, minutes, seconds))
+        localized = local_tz.localize(naive_local)
+        return localized.astimezone(pytz.UTC).replace(tzinfo=None)
+
+    def _get_calendar_day_lines(self, calendar, target_date):
+        if not calendar:
+            return self.env['resource.calendar.attendance']
+        dow = str(target_date.weekday())
+        lines = calendar.attendance_ids.filtered(lambda l: l.dayofweek == dow)
+        if getattr(calendar, 'two_weeks_calendar', False):
+            week_type = str(self.env['resource.calendar.attendance'].get_week_type(target_date))
+            typed_lines = lines.filtered(lambda l: not l.week_type or l.week_type == week_type)
+            if typed_lines:
+                lines = typed_lines
+        return lines
+
+    def _get_scheduled_shift_info(self, employee, ref_dt_utc):
+        """Return dict with scheduled start_utc, end_utc, almuerzo_mins, comida_mins for the shift."""
+        info = {
+            'start_utc': False,
+            'end_utc': False,
+            'almuerzo_mins': 15,
+            'comida_mins': 45,
+        }
+        calendar = self._get_employee_calendar(employee)
+        if not calendar or not ref_dt_utc:
+            return info
+
+        local_tz = self._get_employee_local_tz(employee)
+        local_dt = pytz.UTC.localize(ref_dt_utc).astimezone(local_tz)
+        punch_hour = local_dt.hour + local_dt.minute / 60.0 + local_dt.second / 3600.0
+
+        # Detectar si pertenece a turno nocturno (18:00 - 06:30)
+        is_night = punch_hour >= 18.0 or punch_hour < 6.5
+        if is_night:
+            shift_date = local_dt.date() if punch_hour >= 18.0 else (local_dt.date() - timedelta(days=1))
+            next_date = shift_date + timedelta(days=1)
+            evening_lines = self._get_calendar_day_lines(calendar, shift_date)
+            morning_lines = self._get_calendar_day_lines(calendar, next_date)
+
+            evening_work = evening_lines.filtered(lambda l: l.day_period != 'lunch' and l.hour_from >= 17.0)
+            morning_work = morning_lines.filtered(lambda l: l.day_period != 'lunch' and l.hour_to <= 12.0)
+
+            if evening_work:
+                start_hour = min(evening_work.mapped('hour_from'))
+                info['start_utc'] = self._float_hour_to_naive_utc(shift_date, start_hour, local_tz)
+            if morning_work:
+                end_hour = max(morning_work.mapped('hour_to'))
+                info['end_utc'] = self._float_hour_to_naive_utc(next_date, end_hour, local_tz)
+
+            night_lunch = (
+                evening_lines.filtered(lambda l: l.day_period == 'lunch' and l.hour_from >= 18.0)
+                | morning_lines.filtered(lambda l: l.day_period == 'lunch' and l.hour_to <= 12.0)
+            )
+            if night_lunch:
+                info['comida_mins'] = int(round(sum((l.hour_to - l.hour_from) * 60.0 for l in night_lunch)))
+            return info
+
+        # Turno diurno / mixto
+        shift_date = local_dt.date()
+        day_lines = self._get_calendar_day_lines(calendar, shift_date)
+        work_lines = day_lines.filtered(lambda l: l.day_period != 'lunch')
+        lunch_lines = day_lines.filtered(lambda l: l.day_period == 'lunch')
+
+        if work_lines:
+            start_hour = min(work_lines.mapped('hour_from'))
+            end_hour = max(work_lines.mapped('hour_to'))
+            info['start_utc'] = self._float_hour_to_naive_utc(shift_date, start_hour, local_tz)
+            info['end_utc'] = self._float_hour_to_naive_utc(shift_date, end_hour, local_tz)
+
+        if lunch_lines:
+            almuerzo_slots = lunch_lines.filtered(
+                lambda l: 'almuerzo' in (l.name or '').lower() or l.hour_from < 12.5
+            )
+            comida_slots = lunch_lines - almuerzo_slots
+            if almuerzo_slots:
+                info['almuerzo_mins'] = int(round(sum((l.hour_to - l.hour_from) * 60.0 for l in almuerzo_slots)))
+            if comida_slots:
+                info['comida_mins'] = int(round(sum((l.hour_to - l.hour_from) * 60.0 for l in comida_slots)))
+
+        return info
 
     def _get_attendance_duration_seconds(self):
         """Return (break_seconds, worked_seconds, total_seconds) using actual punches."""
@@ -115,19 +241,143 @@ class HrAttendance(models.Model):
             attendance.break_hours = max(0.0, break_seconds / 3600.0)
             attendance.total_hours = max(0.0, total_seconds / 3600.0)
 
-    def _get_employee_local_tz(self, employee):
-        contract = getattr(employee, 'contract_id', False)
-        calendar = employee.resource_calendar_id or (contract and contract.resource_calendar_id)
-        tz_name = (
-            employee.tz
-            or (calendar and calendar.tz)
-            or self.env.user.tz
-            or 'America/Mexico_City'
+    def _get_week_bounds_utc(self, employee, ref_dt_utc):
+        local_tz = self._get_employee_local_tz(employee)
+        local_dt = pytz.UTC.localize(ref_dt_utc).astimezone(local_tz)
+        week_start_local = (local_dt - timedelta(days=local_dt.weekday())).replace(
+            hour=0, minute=0, second=0, microsecond=0
         )
-        try:
-            return pytz.timezone(tz_name)
-        except pytz.UnknownTimeZoneError:
-            return pytz.timezone('America/Mexico_City')
+        week_end_local = week_start_local + timedelta(days=7)
+        return (
+            week_start_local.astimezone(pytz.UTC).replace(tzinfo=None),
+            week_end_local.astimezone(pytz.UTC).replace(tzinfo=None),
+        )
+
+    @api.depends('employee_id', 'check_in', 'check_out', 'worked_hours', 'almuerzo_out', 'almuerzo_in', 'comida_out', 'comida_in')
+    def _compute_weekly_worked_hours(self):
+        for attendance in self:
+            if not attendance.employee_id or not attendance.check_in:
+                attendance.weekly_worked_hours = 0.0
+                continue
+            week_start_utc, week_end_utc = attendance._get_week_bounds_utc(
+                attendance.employee_id, attendance.check_in
+            )
+            week_recs = self.search([
+                ('employee_id', '=', attendance.employee_id.id),
+                ('check_in', '>=', week_start_utc),
+                ('check_in', '<', week_end_utc),
+            ])
+            total_week = sum(week_recs.mapped('worked_hours'))
+            attendance.weekly_worked_hours = max(0.0, total_week)
+
+    @api.depends(
+        'employee_id',
+        'check_in',
+        'check_out',
+        'almuerzo_out',
+        'almuerzo_in',
+        'comida_out',
+        'comida_in',
+        'missing_checkin_punch',
+    )
+    def _compute_observaciones(self):
+        for attendance in self:
+            if not attendance.employee_id or not attendance.check_in:
+                attendance.observaciones = False
+                continue
+
+            notes = []
+            local_tz = attendance._get_employee_local_tz(attendance.employee_id)
+            sched = attendance._get_scheduled_shift_info(attendance.employee_id, attendance.check_in)
+
+            local_in = pytz.UTC.localize(attendance.check_in).astimezone(local_tz)
+
+            # 1. Excepción por omisión de Entrada (llenada con hora programada) o Llegada tarde
+            if attendance.missing_checkin_punch:
+                local_first = pytz.UTC.localize(attendance.missing_checkin_punch).astimezone(local_tz)
+                notes.append(
+                    f"Sin checada de entrada (llegada detectada {local_first.strftime('%H:%M')}, "
+                    f"entrada asignada {local_in.strftime('%H:%M')}) - Llegó tarde"
+                )
+            elif sched['start_utc']:
+                local_sched_in = pytz.UTC.localize(sched['start_utc']).astimezone(local_tz)
+                in_cmp = local_in.replace(second=0, microsecond=0)
+                sched_in_cmp = local_sched_in.replace(second=0, microsecond=0)
+                if in_cmp > sched_in_cmp:
+                    late_mins = int((in_cmp - sched_in_cmp).total_seconds() // 60)
+                    notes.append(f"Llegó tarde ({local_in.strftime('%H:%M')}, +{late_mins} min)")
+
+            # 2. Regreso tarde del almuerzo
+            if (
+                attendance.almuerzo_out
+                and attendance.almuerzo_in
+                and attendance.almuerzo_in > attendance.almuerzo_out
+            ):
+                alm_mins = int((attendance.almuerzo_in - attendance.almuerzo_out).total_seconds() // 60)
+                allowed_alm = sched['almuerzo_mins']
+                if alm_mins > allowed_alm:
+                    notes.append(f"Regresó tarde del almuerzo ({alm_mins} min / {allowed_alm} min)")
+
+            # 3. Regreso tarde de la comida
+            if (
+                attendance.comida_out
+                and attendance.comida_in
+                and attendance.comida_in > attendance.comida_out
+            ):
+                com_mins = int((attendance.comida_in - attendance.comida_out).total_seconds() // 60)
+                allowed_com = sched['comida_mins']
+                if com_mins > allowed_com:
+                    notes.append(f"Regresó tarde de la comida ({com_mins} min / {allowed_com} min)")
+
+            # 4. Salida tarde
+            if attendance.check_out and sched['end_utc']:
+                local_out = pytz.UTC.localize(attendance.check_out).astimezone(local_tz)
+                local_sched_out = pytz.UTC.localize(sched['end_utc']).astimezone(local_tz)
+                out_cmp = local_out.replace(second=0, microsecond=0)
+                sched_out_cmp = local_sched_out.replace(second=0, microsecond=0)
+                extra_out_mins = int((out_cmp - sched_out_cmp).total_seconds() // 60)
+                if extra_out_mins > attendance.EXIT_GRACE_MINUTES:
+                    notes.append(f"Se fue tarde ({local_out.strftime('%H:%M')}, +{extra_out_mins} min)")
+
+            attendance.observaciones = " | ".join(notes) if notes else False
+
+    def _recompute_sibling_week_records(self):
+        """Keep weekly_worked_hours synchronized across all days of the same employee week."""
+        if self.env.context.get('skip_weekly_sync'):
+            return
+        affected_weeks = set()
+        for rec in self:
+            if rec.employee_id and rec.check_in:
+                w_start, w_end = rec._get_week_bounds_utc(rec.employee_id, rec.check_in)
+                affected_weeks.add((rec.employee_id.id, w_start, w_end))
+
+        for emp_id, w_start, w_end in affected_weeks:
+            week_recs = self.search([
+                ('employee_id', '=', emp_id),
+                ('check_in', '>=', w_start),
+                ('check_in', '<', w_end),
+            ])
+            if week_recs:
+                total_week = max(0.0, sum(week_recs.mapped('worked_hours')))
+                week_recs.with_context(skip_weekly_sync=True).write({
+                    'weekly_worked_hours': total_week,
+                })
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        records = super().create(vals_list)
+        records._recompute_sibling_week_records()
+        return records
+
+    def write(self, vals):
+        res = super().write(vals)
+        trigger_fields = {
+            'employee_id', 'check_in', 'check_out',
+            'almuerzo_out', 'almuerzo_in', 'comida_out', 'comida_in', 'worked_hours',
+        }
+        if trigger_fields.intersection(vals.keys()):
+            self._recompute_sibling_week_records()
+        return res
 
     def _classify_break_slot(self, employee, punch_dt_utc):
         local_tz = self._get_employee_local_tz(employee)
@@ -139,8 +389,7 @@ class HrAttendance(models.Model):
         if punch_hour >= 19.0 or punch_hour < 6.5:
             return 'comida'
 
-        contract = getattr(employee, 'contract_id', False)
-        calendar = employee.resource_calendar_id or (contract and contract.resource_calendar_id)
+        calendar = self._get_employee_calendar(employee)
         lunch_lines = (
             calendar.attendance_ids.filtered(lambda l: l.day_period == 'lunch')
             if calendar
@@ -168,6 +417,22 @@ class HrAttendance(models.Model):
 
         # Sin contrato ni calendario asignado: antes de 12:30 es Almuerzo, desde 12:30 es Comida
         return 'almuerzo' if punch_hour < 12.5 else 'comida'
+
+    def _build_missing_checkin_vals(self, employee, punch_dt):
+        """Fill check_in with scheduled shift start when employee missed checkIn punch."""
+        sched = self._get_scheduled_shift_info(employee, punch_dt)
+        sched_start = sched['start_utc']
+        if sched_start and sched_start <= punch_dt:
+            return {
+                'employee_id': employee.id,
+                'check_in': sched_start,
+                'missing_checkin_punch': punch_dt,
+            }
+        return {
+            'employee_id': employee.id,
+            'check_in': punch_dt,
+            'missing_checkin_punch': punch_dt if sched_start else False,
+        }
 
     @api.model
     def _process_hikvision_punch(self, employee, punch_dt, status):
@@ -197,10 +462,8 @@ class HrAttendance(models.Model):
 
         if status == 'breakOut':
             if not open_att:
-                open_att = self.create({
-                    'employee_id': employee.id,
-                    'check_in': punch_dt,
-                })
+                # Llegó pero no checó Entrada; se llena con hora programada y se marca observación
+                open_att = self.create(self._build_missing_checkin_vals(employee, punch_dt))
             slot = self._classify_break_slot(employee, punch_dt)
             if slot == 'almuerzo':
                 if not open_att.almuerzo_out:
@@ -211,7 +474,6 @@ class HrAttendance(models.Model):
                 if not open_att.comida_out:
                     open_att.write({'comida_out': punch_dt})
                 elif not open_att.almuerzo_out and punch_dt > (open_att.comida_in or open_att.comida_out):
-                    # Orden cronologico: si hay 2 descansos en el mismo turno, el primero pasa a Almuerzo y el segundo queda en Comida
                     open_att.write({
                         'almuerzo_out': open_att.comida_out,
                         'almuerzo_in': open_att.comida_in,
@@ -222,11 +484,8 @@ class HrAttendance(models.Model):
 
         if status == 'breakIn':
             if not open_att:
-                # Apertura automatica si olvido checar Entrada y Salida de descanso
-                return self.create({
-                    'employee_id': employee.id,
-                    'check_in': punch_dt,
-                })
+                # Llegó pero no checó Entrada ni salida de descanso; se llena con hora programada
+                return self.create(self._build_missing_checkin_vals(employee, punch_dt))
             if open_att.almuerzo_out and not open_att.almuerzo_in and not (open_att.comida_out and not open_att.comida_in):
                 open_att.write({'almuerzo_in': punch_dt})
             elif open_att.comida_out and not open_att.comida_in:
@@ -244,9 +503,6 @@ class HrAttendance(models.Model):
                 if punch_dt >= open_att.check_in:
                     open_att.write({'check_out': punch_dt})
                 return open_att
-            # Apertura automatica si olvido checar Entrada y su primer toque es Salida
-            return self.create({
-                'employee_id': employee.id,
-                'check_in': punch_dt,
-                'check_out': punch_dt,
-            })
+            vals = self._build_missing_checkin_vals(employee, punch_dt)
+            vals['check_out'] = punch_dt
+            return self.create(vals)

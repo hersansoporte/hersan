@@ -1,3 +1,4 @@
+
 <?xml version="1.0" encoding="UTF-8" ?>
 <odoo>
     <record id="hikvision_logs_view_tree" model="ir.ui.view">
@@ -36,6 +37,8 @@
                 <field name="break_hours" string="Tiempo de descanso" widget="float_time" sum="Total descanso"/>
                 <field name="worked_hours" string="Tiempo trabajado" widget="float_time" sum="Total trabajado"/>
                 <field name="total_hours" string="Tiempo total" widget="float_time" sum="Total general"/>
+                <field name="weekly_worked_hours" string="Horas semana" widget="float_time"/>
+                <field name="observaciones" string="Observaciones"/>
             </xpath>
         </field>
     </record>
@@ -56,6 +59,9 @@
                 <field name="break_hours" string="Tiempo de descanso" widget="float_time"/>
                 <field name="worked_hours" string="Tiempo trabajado" widget="float_time"/>
                 <field name="total_hours" string="Tiempo total" widget="float_time"/>
+                <field name="weekly_worked_hours" string="Horas semana" widget="float_time"/>
+                <field name="missing_checkin_punch" string="Primer registro sin entrada" readonly="1"/>
+                <field name="observaciones" string="Observaciones"/>
             </xpath>
         </field>
     </record>
