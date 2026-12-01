@@ -31,6 +31,38 @@
                 <field name="comida_out"/>
                 <field name="comida_in"/>
             </xpath>
+            <xpath expr="//field[@name='worked_hours']" position="attributes">
+                <attribute name="string">Tiempo trabajado</attribute>
+                <attribute name="widget">float_time</attribute>
+                <attribute name="sum">Total trabajado</attribute>
+            </xpath>
+            <xpath expr="//field[@name='worked_hours']" position="before">
+                <field name="break_hours" string="Tiempo de descanso" widget="float_time" sum="Total descanso"/>
+            </xpath>
+            <xpath expr="//field[@name='worked_hours']" position="after">
+                <field name="total_hours" string="Tiempo total" widget="float_time" sum="Total general"/>
+                <field name="weekly_worked_hours" string="Horas semana" widget="float_time"/>
+                <field name="observaciones" string="Observaciones"/>
+            </xpath>
+        </field>
+    </record>
+
+    <record id="view_attendance_tree_management_hikvision_breaks" model="ir.ui.view">
+        <field name="name">hr.attendance.list.management.hikvision.breaks</field>
+        <field name="model">hr.attendance</field>
+        <field name="inherit_id" ref="hr_attendance.view_attendance_tree_management"/>
+        <field name="arch" type="xml">
+            <xpath expr="//field[@name='check_in']" position="after">
+                <field name="almuerzo_out"/>
+                <field name="almuerzo_in"/>
+                <field name="comida_out"/>
+                <field name="comida_in"/>
+            </xpath>
+            <xpath expr="//field[@name='worked_hours']" position="attributes">
+                <attribute name="string">Tiempo trabajado</attribute>
+                <attribute name="widget">float_time</attribute>
+                <attribute name="sum">Total trabajado</attribute>
+            </xpath>
             <xpath expr="//field[@name='worked_hours']" position="before">
                 <field name="break_hours" string="Tiempo de descanso" widget="float_time" sum="Total descanso"/>
             </xpath>
