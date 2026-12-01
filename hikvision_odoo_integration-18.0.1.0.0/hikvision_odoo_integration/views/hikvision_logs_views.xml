@@ -44,6 +44,9 @@
                 <field name="weekly_worked_hours" string="Horas semana" widget="float_time"/>
                 <field name="observaciones" string="Observaciones"/>
             </xpath>
+            <xpath expr="//field[@name='overtime_hours']" position="attributes">
+                <attribute name="column_invisible">1</attribute>
+            </xpath>
         </field>
     </record>
 
@@ -70,6 +73,15 @@
                 <field name="total_hours" string="Tiempo total" widget="float_time" sum="Total general"/>
                 <field name="weekly_worked_hours" string="Horas semana" widget="float_time"/>
                 <field name="observaciones" string="Observaciones"/>
+            </xpath>
+            <xpath expr="//field[@name='overtime_hours']" position="attributes">
+                <attribute name="column_invisible">1</attribute>
+            </xpath>
+            <xpath expr="//field[@name='validated_overtime_hours']" position="attributes">
+                <attribute name="column_invisible">1</attribute>
+            </xpath>
+            <xpath expr="//field[@name='overtime_status']" position="attributes">
+                <attribute name="column_invisible">1</attribute>
             </xpath>
         </field>
     </record>
