@@ -31,11 +31,6 @@
                 <field name="comida_out"/>
                 <field name="comida_in"/>
             </xpath>
-            <xpath expr="//field[@name='worked_hours']" position="attributes">
-                <attribute name="string">Tiempo trabajado</attribute>
-                <attribute name="widget">float_time</attribute>
-                <attribute name="sum">Total trabajado</attribute>
-            </xpath>
             <xpath expr="//field[@name='worked_hours']" position="before">
                 <field name="break_hours" string="Tiempo de descanso" widget="float_time" sum="Total descanso"/>
             </xpath>
@@ -57,10 +52,6 @@
                 <field name="almuerzo_in"/>
                 <field name="comida_out"/>
                 <field name="comida_in"/>
-            </xpath>
-            <xpath expr="//field[@name='worked_hours']" position="attributes">
-                <attribute name="string">Tiempo trabajado</attribute>
-                <attribute name="widget">float_time</attribute>
             </xpath>
             <xpath expr="//field[@name='worked_hours']" position="before">
                 <field name="break_hours" string="Tiempo de descanso" widget="float_time"/>
