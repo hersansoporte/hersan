@@ -59,6 +59,11 @@ class HrAttendance(models.Model):
         readonly=True,
         help="Hora real del primer toque cuando el colaborador omitió marcar Entrada.",
     )
+    wrong_checkout_as_checkin = fields.Boolean(
+        string='Marcó salida al entrar',
+        readonly=True,
+        default=False,
+    )
 
     break_hours = fields.Float(
         string='Tiempo de descanso',
@@ -105,7 +110,7 @@ class HrAttendance(models.Model):
         except pytz.UnknownTimeZoneError:
             return pytz.timezone('America/Mexico_City')
 
-    def _hik_hik_get_employee_calendar(self, employee):
+    def _hik_get_employee_calendar(self, employee):
         contract = getattr(employee, 'contract_id', False)
         return employee.resource_calendar_id or (contract and contract.resource_calendar_id)
 
@@ -139,7 +144,7 @@ class HrAttendance(models.Model):
             'almuerzo_mins': 15,
             'comida_mins': 45,
         }
-        calendar = self._hik_hik_get_employee_calendar(employee)
+        calendar = self._hik_get_employee_calendar(employee)
         if not calendar or not ref_dt_utc:
             return info
 
@@ -196,6 +201,46 @@ class HrAttendance(models.Model):
                 info['comida_mins'] = int(round(sum((l.hour_to - l.hour_from) * 60.0 for l in comida_slots)))
 
         return info
+
+    def _is_shift_arrival_window(self, employee, punch_dt):
+        """Return True if a checkOut punch without an open shift was actually an arrival punch."""
+        sched = self._get_scheduled_shift_info(employee, punch_dt)
+        if sched['start_utc']:
+            diff_mins = (punch_dt - sched['start_utc']).total_seconds() / 60.0
+            return -120.0 <= diff_mins <= 90.0
+
+        local_tz = self._get_employee_local_tz(employee)
+        local_dt = pytz.UTC.localize(punch_dt).astimezone(local_tz)
+        punch_hour = local_dt.hour + local_dt.minute / 60.0
+        return (5.0 <= punch_hour <= 10.5) or (17.5 <= punch_hour <= 20.5)
+
+    def _resolve_unlabeled_status(self, employee, open_att, punch_dt, raw_status):
+        """Normalize overtimeIn/overtimeOut/duplicate punches into standard attendance events."""
+        status = (raw_status or '').strip()
+        if status in ('checkIn', 'breakOut', 'breakIn', 'checkOut'):
+            return status
+
+        if status in ('overtimeOut', '5'):
+            return 'checkOut'
+
+        # Para overtimeIn ('4') o Duplicate ('255' / sin boton de estatus en pantalla)
+        if not open_att:
+            return 'checkIn'
+
+        sched = self._get_scheduled_shift_info(employee, open_att.check_in)
+        elapsed_hours = (punch_dt - open_att.check_in).total_seconds() / 3600.0
+
+        if sched['end_utc'] and punch_dt >= (sched['end_utc'] - timedelta(minutes=45)):
+            return 'checkOut'
+        if not sched['end_utc'] and elapsed_hours >= 7.5:
+            return 'checkOut'
+
+        if (open_att.almuerzo_out and not open_att.almuerzo_in) or (
+            open_att.comida_out and not open_att.comida_in
+        ):
+            return 'breakIn'
+
+        return 'breakOut'
 
     def _get_attendance_duration_seconds(self):
         """Return (break_seconds, worked_seconds, total_seconds) using actual punches."""
@@ -279,6 +324,7 @@ class HrAttendance(models.Model):
         'comida_out',
         'comida_in',
         'missing_checkin_punch',
+        'wrong_checkout_as_checkin',
     )
     def _compute_observaciones(self):
         for attendance in self:
@@ -292,12 +338,20 @@ class HrAttendance(models.Model):
 
             local_in = pytz.UTC.localize(attendance.check_in).astimezone(local_tz)
 
-            # 1. Excepción por omisión de Entrada (llenada con hora programada) o Llegada tarde
+            if attendance.wrong_checkout_as_checkin:
+                notes.append("Marcó Salida en checador al entrar (ajustado a Entrada)")
+
+            # 1. Excepción por omisión de Entrada o Llegada tarde
             if attendance.missing_checkin_punch:
                 local_first = pytz.UTC.localize(attendance.missing_checkin_punch).astimezone(local_tz)
+                late_suffix = ""
+                if sched['start_utc']:
+                    local_sched_in = pytz.UTC.localize(sched['start_utc']).astimezone(local_tz)
+                    if local_first.replace(second=0, microsecond=0) > local_sched_in.replace(second=0, microsecond=0):
+                        late_suffix = " - Llegó tarde"
                 notes.append(
                     f"Sin checada de entrada (llegada detectada {local_first.strftime('%H:%M')}, "
-                    f"entrada asignada {local_in.strftime('%H:%M')}) - Llegó tarde"
+                    f"entrada asignada {local_in.strftime('%H:%M')}){late_suffix}"
                 )
             elif sched['start_utc']:
                 local_sched_in = pytz.UTC.localize(sched['start_utc']).astimezone(local_tz)
@@ -389,7 +443,7 @@ class HrAttendance(models.Model):
         if punch_hour >= 19.0 or punch_hour < 6.5:
             return 'comida'
 
-        calendar = self._hik_hik_get_employee_calendar(employee)
+        calendar = self._hik_get_employee_calendar(employee)
         lunch_lines = (
             calendar.attendance_ids.filtered(lambda l: l.day_period == 'lunch')
             if calendar
@@ -452,6 +506,8 @@ class HrAttendance(models.Model):
             open_att.write({'check_out': fallback_out})
             open_att = self.env['hr.attendance']
 
+        status = self._resolve_unlabeled_status(employee, open_att, punch_dt, status)
+
         if status == 'checkIn':
             if not open_att:
                 return self.create({
@@ -462,7 +518,6 @@ class HrAttendance(models.Model):
 
         if status == 'breakOut':
             if not open_att:
-                # Llegó pero no checó Entrada; se llena con hora programada y se marca observación
                 open_att = self.create(self._build_missing_checkin_vals(employee, punch_dt))
             slot = self._classify_break_slot(employee, punch_dt)
             if slot == 'almuerzo':
@@ -484,7 +539,6 @@ class HrAttendance(models.Model):
 
         if status == 'breakIn':
             if not open_att:
-                # Llegó pero no checó Entrada ni salida de descanso; se llena con hora programada
                 return self.create(self._build_missing_checkin_vals(employee, punch_dt))
             if open_att.almuerzo_out and not open_att.almuerzo_in and not (open_att.comida_out and not open_att.comida_in):
                 open_att.write({'almuerzo_in': punch_dt})
@@ -503,6 +557,12 @@ class HrAttendance(models.Model):
                 if punch_dt >= open_att.check_in:
                     open_att.write({'check_out': punch_dt})
                 return open_att
+            if self._is_shift_arrival_window(employee, punch_dt):
+                return self.create({
+                    'employee_id': employee.id,
+                    'check_in': punch_dt,
+                    'wrong_checkout_as_checkin': True,
+                })
             vals = self._build_missing_checkin_vals(employee, punch_dt)
             vals['check_out'] = punch_dt
             return self.create(vals)
