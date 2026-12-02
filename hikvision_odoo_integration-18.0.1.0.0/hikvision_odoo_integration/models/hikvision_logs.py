@@ -223,7 +223,7 @@ class HrAttendance(models.Model):
         if status in ('overtimeOut', '5'):
             return 'checkOut'
 
-        # Para overtimeIn ('4') o Duplicate ('255' / sin boton de estatus en pantalla)
+        # Para overtimeIn ('4') o Duplicate ('255' / sin boton en pantalla)
         if not open_att:
             return 'checkIn'
 
