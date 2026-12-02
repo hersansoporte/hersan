@@ -108,4 +108,7 @@
             </xpath>
         </field>
     </record>
+    <record id="hr_attendance.hr_attendance_action" model="ir.actions.act_window">
+        <field name="domain">[]</field>
+    </record>
 </odoo>

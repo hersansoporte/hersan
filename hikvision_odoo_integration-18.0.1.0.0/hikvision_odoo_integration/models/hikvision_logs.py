@@ -514,6 +514,10 @@ class HrAttendance(models.Model):
                     'employee_id': employee.id,
                     'check_in': punch_dt,
                 })
+            if open_att.almuerzo_out and not open_att.almuerzo_in and not (open_att.comida_out and not open_att.comida_in):
+                open_att.write({'almuerzo_in': punch_dt})
+            elif open_att.comida_out and not open_att.comida_in:
+                open_att.write({'comida_in': punch_dt})
             return open_att
 
         if status == 'breakOut':
