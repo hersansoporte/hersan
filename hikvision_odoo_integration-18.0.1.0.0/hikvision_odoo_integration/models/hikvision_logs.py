@@ -105,7 +105,7 @@ class HrAttendance(models.Model):
         except pytz.UnknownTimeZoneError:
             return pytz.timezone('America/Mexico_City')
 
-    def _hik_get_employee_calendar(self, employee):
+    def _hik_hik_get_employee_calendar(self, employee):
         contract = getattr(employee, 'contract_id', False)
         return employee.resource_calendar_id or (contract and contract.resource_calendar_id)
 
@@ -139,7 +139,7 @@ class HrAttendance(models.Model):
             'almuerzo_mins': 15,
             'comida_mins': 45,
         }
-        calendar = self._hik_get_employee_calendar(employee)
+        calendar = self._hik_hik_get_employee_calendar(employee)
         if not calendar or not ref_dt_utc:
             return info
 
@@ -389,7 +389,7 @@ class HrAttendance(models.Model):
         if punch_hour >= 19.0 or punch_hour < 6.5:
             return 'comida'
 
-        calendar = self._hik_get_employee_calendar(employee)
+        calendar = self._hik_hik_get_employee_calendar(employee)
         lunch_lines = (
             calendar.attendance_ids.filtered(lambda l: l.day_period == 'lunch')
             if calendar
