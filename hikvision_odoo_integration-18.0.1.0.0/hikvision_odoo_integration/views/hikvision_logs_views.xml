@@ -116,4 +116,14 @@
         <field name="view_ids" eval="[(5, 0, 0)]"/>
         <field name="context">{'search_default_activeemployees': 1}</field>
     </record>
+    <record id="view_attendance_tree_hide_validated_overtime" model="ir.ui.view">
+        <field name="name">hr.attendance.list.hide.validated.overtime</field>
+        <field name="model">hr.attendance</field>
+        <field name="inherit_id" ref="hr_attendance.view_attendance_tree"/>
+        <field name="arch" type="xml">
+            <xpath expr="//field[@name='validated_overtime_hours']" position="attributes">
+                <attribute name="column_invisible">1</attribute>
+            </xpath>
+        </field>
+    </record>
 </odoo>
