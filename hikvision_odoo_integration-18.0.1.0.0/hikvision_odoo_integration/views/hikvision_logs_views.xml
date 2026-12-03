@@ -111,7 +111,7 @@
     <record id="hr_attendance.hr_attendance_action" model="ir.actions.act_window">
         <field name="domain">[]</field>
     </record>
-    <record id="hr_attendance.hr_attendance_report_action" model="ir.actions.act_window">
+    <record id="hr_attendance.hr_attendance_reporting" model="ir.actions.act_window">
         <field name="view_mode">list,form,pivot,graph</field>
         <field name="view_ids" eval="[(5, 0, 0)]"/>
         <field name="context">{'search_default_activeemployees': 1}</field>
