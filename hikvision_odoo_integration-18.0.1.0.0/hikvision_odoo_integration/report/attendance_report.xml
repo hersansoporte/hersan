@@ -1,0 +1,174 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="paperformat_attendance_landscape" model="report.paperformat">
+        <field name="name">Carta Horizontal - Reporte de Asistencia</field>
+        <field name="default" eval="False"/>
+        <field name="format">Letter</field>
+        <field name="orientation">Landscape</field>
+        <field name="margin_top">35</field>
+        <field name="margin_bottom">22</field>
+        <field name="margin_left">10</field>
+        <field name="margin_right">10</field>
+        <field name="header_line" eval="False"/>
+        <field name="header_spacing">30</field>
+        <field name="dpi">90</field>
+    </record>
+
+    <record id="action_report_hr_attendance_hersan" model="ir.actions.report">
+        <field name="name">Reporte de Asistencia (PDF)</field>
+        <field name="model">hr.attendance</field>
+        <field name="report_type">qweb-pdf</field>
+        <field name="report_name">hikvision_odoo_integration.report_attendance_document</field>
+        <field name="report_file">hikvision_odoo_integration.report_attendance_document</field>
+        <field name="print_report_name">'Asistencia_HERSAN_%s' % (context_timestamp(datetime.datetime.now()).strftime('%Y-%m-%d'))</field>
+        <field name="binding_model_id" ref="hr_attendance.model_hr_attendance"/>
+        <field name="binding_type">report</field>
+        <field name="paperformat_id" ref="paperformat_attendance_landscape"/>
+    </record>
+
+    <template id="report_attendance_document">
+        <t t-call="web.html_container">
+            <t t-call="web.external_layout">
+                <t t-set="company" t-value="env.company"/>
+                <t t-set="sorted_docs" t-value="docs.sorted(key=lambda r: (r.check_in or datetime.datetime.min, r.employee_id.name or ''))"/>
+                <t t-set="valid_ins" t-value="[r.check_in for r in sorted_docs if r.check_in]"/>
+                <t t-set="date_from" t-value="context_timestamp(min(valid_ins)).strftime('%d/%m/%Y') if valid_ins else '-'"/>
+                <t t-set="date_to" t-value="context_timestamp(max(valid_ins)).strftime('%d/%m/%Y') if valid_ins else '-'"/>
+
+                <div class="page" style="font-size: 10px; color: #212529;">
+                    <div class="row mb-3 pb-2" style="border-bottom: 2px solid var(--primary, #1f3a60);">
+                        <div class="col-7">
+                            <h3 class="mb-1" style="font-weight: 700; color: var(--primary, #1f3a60); letter-spacing: 0.3px;">
+                                REPORTE DE ASISTENCIA Y PUNTUALIDAD
+                            </h3>
+                            <div class="text-muted" style="font-size: 10px;">
+                                Control Biométrico Hikvision · <span t-esc="company.name"/>
+                            </div>
+                        </div>
+                        <div class="col-5 text-end">
+                            <table class="table table-sm table-borderless mb-0" style="font-size: 9.5px;">
+                                <tr>
+                                    <td class="text-muted py-0"><strong>Periodo:</strong></td>
+                                    <td class="py-0"><span t-esc="date_from"/> al <span t-esc="date_to"/></td>
+                                </tr>
+                                <tr>
+                                    <td class="text-muted py-0"><strong>Registros:</strong></td>
+                                    <td class="py-0"><span t-esc="len(sorted_docs)"/> checadas</td>
+                                </tr>
+                                <tr>
+                                    <td class="text-muted py-0"><strong>Emisión:</strong></td>
+                                    <td class="py-0"><span t-esc="context_timestamp(datetime.datetime.now()).strftime('%d/%m/%Y %H:%M')"/></td>
+                                </tr>
+                            </table>
+                        </div>
+                    </div>
+
+                    <table class="table table-sm o_main_table" style="font-size: 9px; border-collapse: collapse;">
+                        <thead>
+                            <tr style="background-color: var(--primary, #1f3a60); color: #ffffff;">
+                                <th style="padding: 6px 5px;">Fecha</th>
+                                <th style="padding: 6px 5px;">Empleado</th>
+                                <th class="text-center" style="padding: 6px 5px;">Entrada</th>
+                                <th class="text-center" style="padding: 6px 5px;">Almuerzo</th>
+                                <th class="text-center" style="padding: 6px 5px;">Comida</th>
+                                <th class="text-center" style="padding: 6px 5px;">Salida</th>
+                                <th class="text-end" style="padding: 6px 5px;">Descanso</th>
+                                <th class="text-end" style="padding: 6px 5px;">Trabajado</th>
+                                <th style="padding: 6px 5px; width: 28%;">Observaciones</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <t t-set="total_worked_mins" t-value="0"/>
+                            <t t-set="total_break_mins" t-value="0"/>
+                            <t t-set="incident_count" t-value="0"/>
+
+                            <t t-foreach="sorted_docs" t-as="o">
+                                <t t-set="alm_mins" t-value="int(round((o.almuerzo_in - o.almuerzo_out).total_seconds() / 60.0)) if (o.almuerzo_out and o.almuerzo_in) else 0"/>
+                                <t t-set="com_mins" t-value="int(round((o.comida_in - o.comida_out).total_seconds() / 60.0)) if (o.comida_out and o.comida_in) else 0"/>
+                                <t t-set="break_mins" t-value="alm_mins + com_mins"/>
+                                <t t-set="work_mins" t-value="int(round((o.worked_hours or 0.0) * 60.0))"/>
+
+                                <t t-set="total_worked_mins" t-value="total_worked_mins + work_mins"/>
+                                <t t-set="total_break_mins" t-value="total_break_mins + break_mins"/>
+                                <t t-if="o.observaciones">
+                                    <t t-set="incident_count" t-value="incident_count + 1"/>
+                                </t>
+
+                                <tr t-att-style="'background-color: #f8f9fa;' if o_index % 2 == 1 else ''">
+                                    <td style="padding: 5px; white-space: nowrap;">
+                                        <span t-if="o.check_in" t-esc="context_timestamp(o.check_in).strftime('%d/%m/%Y')"/>
+                                    </td>
+                                    <td style="padding: 5px; font-weight: 600;">
+                                        <span t-esc="o.employee_id.name"/>
+                                    </td>
+                                    <td class="text-center" style="padding: 5px; white-space: nowrap;">
+                                        <span t-if="o.check_in" t-esc="context_timestamp(o.check_in).strftime('%H:%M')"/>
+                                    </td>
+                                    <td class="text-center" style="padding: 5px; white-space: nowrap;">
+                                        <t t-if="o.almuerzo_out or o.almuerzo_in">
+                                            <span t-esc="context_timestamp(o.almuerzo_out).strftime('%H:%M') if o.almuerzo_out else '--:--'"/>
+                                            -
+                                            <span t-esc="context_timestamp(o.almuerzo_in).strftime('%H:%M') if o.almuerzo_in else '--:--'"/>
+                                        </t>
+                                        <span t-else="" class="text-muted">-</span>
+                                    </td>
+                                    <td class="text-center" style="padding: 5px; white-space: nowrap;">
+                                        <t t-if="o.comida_out or o.comida_in">
+                                            <span t-esc="context_timestamp(o.comida_out).strftime('%H:%M') if o.comida_out else '--:--'"/>
+                                            -
+                                            <span t-esc="context_timestamp(o.comida_in).strftime('%H:%M') if o.comida_in else '--:--'"/>
+                                        </t>
+                                        <span t-else="" class="text-muted">-</span>
+                                    </td>
+                                    <td class="text-center" style="padding: 5px; white-space: nowrap;">
+                                        <span t-if="o.check_out" t-esc="context_timestamp(o.check_out).strftime('%H:%M')"/>
+                                        <span t-else="" class="badge text-bg-warning" style="font-size: 8px;">En turno</span>
+                                    </td>
+                                    <td class="text-end" style="padding: 5px; white-space: nowrap;">
+                                        <span t-esc="'%02d:%02d' % (break_mins // 60, break_mins % 60)"/>
+                                    </td>
+                                    <td class="text-end" style="padding: 5px; white-space: nowrap; font-weight: 600;">
+                                        <span t-esc="'%02d:%02d' % (work_mins // 60, work_mins % 60)"/>
+                                    </td>
+                                    <td style="padding: 5px; font-size: 8.5px;">
+                                        <span t-if="o.observaciones" style="color: #842029;" t-esc="o.observaciones"/>
+                                        <span t-else="" style="color: #198754;">Sin incidencias</span>
+                                    </td>
+                                </tr>
+                            </t>
+                        </tbody>
+                        <tfoot>
+                            <tr style="border-top: 2px solid var(--primary, #1f3a60); background-color: #eef2f7; font-weight: 700;">
+                                <td colspan="6" class="text-end" style="padding: 6px 5px;">
+                                    TOTALES (<span t-esc="len(sorted_docs)"/> registros · <span t-esc="incident_count"/> con observación):
+                                </td>
+                                <td class="text-end" style="padding: 6px 5px;">
+                                    <span t-esc="'%02d:%02d' % (total_break_mins // 60, total_break_mins % 60)"/>
+                                </td>
+                                <td class="text-end" style="padding: 6px 5px;">
+                                    <span t-esc="'%02d:%02d' % (total_worked_mins // 60, total_worked_mins % 60)"/>
+                                </td>
+                                <td style="padding: 6px 5px;"></td>
+                            </tr>
+                        </tfoot>
+                    </table>
+
+                    <div class="row mt-5 pt-3" style="page-break-inside: avoid;">
+                        <div class="col-4 offset-1 text-center">
+                            <div style="border-top: 1px solid #495057; padding-top: 4px; font-size: 9px;">
+                                <strong>Elaboró / Recursos Humanos</strong><br/>
+                                <span class="text-muted" t-esc="env.user.name"/>
+                            </div>
+                        </div>
+                        <div class="col-4 offset-2 text-center">
+                            <div style="border-top: 1px solid #495057; padding-top: 4px; font-size: 9px;">
+                                <strong>Vo. Bo. / Gerencia de Operaciones</strong><br/>
+                                <span class="text-muted" t-esc="company.name"/>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </t>
+        </t>
+    </template>
+</odoo>
