@@ -5,12 +5,12 @@
         <field name="default" eval="False"/>
         <field name="format">Letter</field>
         <field name="orientation">Landscape</field>
-        <field name="margin_top">35</field>
-        <field name="margin_bottom">22</field>
+        <field name="margin_top">36</field>
+        <field name="margin_bottom">15</field>
         <field name="margin_left">10</field>
         <field name="margin_right">10</field>
         <field name="header_line" eval="False"/>
-        <field name="header_spacing">30</field>
+        <field name="header_spacing">31</field>
         <field name="dpi">90</field>
     </record>
 
@@ -28,53 +28,86 @@
 
     <template id="report_attendance_document">
         <t t-call="web.html_container">
-            <t t-call="web.external_layout">
-                <t t-set="company" t-value="env.company"/>
-                <t t-set="sorted_docs" t-value="docs.sorted(key=lambda r: (r.check_in or datetime.datetime.min, r.employee_id.name or ''))"/>
-                <t t-set="valid_ins" t-value="[r.check_in for r in sorted_docs if r.check_in]"/>
-                <t t-set="date_from" t-value="context_timestamp(min(valid_ins)).strftime('%d/%m/%Y') if valid_ins else '-'"/>
-                <t t-set="date_to" t-value="context_timestamp(max(valid_ins)).strftime('%d/%m/%Y') if valid_ins else '-'"/>
+            <t t-set="company" t-value="env.company"/>
+            <t t-set="sorted_docs" t-value="docs.sorted(key=lambda r: (r.check_in or datetime.datetime.min, r.employee_id.name or ''))"/>
+            <t t-set="valid_ins" t-value="[r.check_in for r in sorted_docs if r.check_in]"/>
+            <t t-set="date_from" t-value="context_timestamp(min(valid_ins)).strftime('%d/%m/%Y') if valid_ins else '-'"/>
+            <t t-set="date_to" t-value="context_timestamp(max(valid_ins)).strftime('%d/%m/%Y') if valid_ins else '-'"/>
 
-                <div class="page" style="font-size: 10px; color: #212529;">
-                    <div class="row mb-3 pb-2" style="border-bottom: 2px solid var(--primary, #1f3a60);">
+            <!-- Encabezado corporativo sin traslape -->
+            <div class="header" style="font-size: 9px; color: #212529; border-bottom: 1.5px solid var(--primary, #9e1b1b); padding-bottom: 5px;">
+                <div class="row align-items-center">
+                    <div class="col-5">
+                        <img t-if="company.logo" t-att-src="image_data_uri(company.logo)" style="max-height: 52px; max-width: 210px;" alt="Logo"/>
+                        <h4 t-else="" class="mb-0" style="font-weight: 700; color: var(--primary, #9e1b1b);" t-esc="company.name"/>
+                    </div>
+                    <div class="col-7 text-end" style="line-height: 1.3;">
+                        <div style="font-weight: 700; font-size: 10.5px; color: #1f2937;" t-esc="company.name"/>
+                        <div t-if="company.street" t-esc="company.street"/>
+                        <div t-if="company.street2" t-esc="company.street2"/>
+                        <div>
+                            <span t-if="company.zip" t-esc="company.zip"/>
+                            <span t-if="company.city"> <t t-esc="company.city"/></span><t t-if="company.state_id">, <span t-esc="company.state_id.code or company.state_id.name"/></t><t t-if="company.country_id">, <span t-esc="company.country_id.name"/></t>
+                        </div>
+                        <div t-if="company.vat"><strong>RFC:</strong> <span t-esc="company.vat"/></div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Pie de pagina limpio sin URL ni horario -->
+            <div class="footer" style="font-size: 8px; color: #6c757d; border-top: 1px solid #dee2e6; padding-top: 4px;">
+                <div class="row">
+                    <div class="col-6">
+                        <span t-esc="company.name"/> · Control de Asistencia
+                    </div>
+                    <div class="col-6 text-end">
+                        Página <span class="page"/> de <span class="topage"/>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Cuerpo del reporte -->
+            <div class="article o_report_layout_standard" style="font-size: 9.5px; color: #212529;">
+                <div class="page">
+                    <div class="row mb-3 align-items-center">
                         <div class="col-7">
-                            <h3 class="mb-1" style="font-weight: 700; color: var(--primary, #1f3a60); letter-spacing: 0.3px;">
+                            <h3 class="mb-1" style="font-weight: 700; color: var(--primary, #9e1b1b); letter-spacing: 0.3px; font-size: 16px;">
                                 REPORTE DE ASISTENCIA Y PUNTUALIDAD
                             </h3>
-                            <div class="text-muted" style="font-size: 10px;">
+                            <div class="text-muted" style="font-size: 9.5px;">
                                 Control Biométrico Hikvision · <span t-esc="company.name"/>
                             </div>
                         </div>
-                        <div class="col-5 text-end">
-                            <table class="table table-sm table-borderless mb-0" style="font-size: 9.5px;">
-                                <tr>
-                                    <td class="text-muted py-0"><strong>Periodo:</strong></td>
-                                    <td class="py-0"><span t-esc="date_from"/> al <span t-esc="date_to"/></td>
-                                </tr>
-                                <tr>
-                                    <td class="text-muted py-0"><strong>Registros:</strong></td>
-                                    <td class="py-0"><span t-esc="len(sorted_docs)"/> checadas</td>
-                                </tr>
-                                <tr>
-                                    <td class="text-muted py-0"><strong>Emisión:</strong></td>
-                                    <td class="py-0"><span t-esc="context_timestamp(datetime.datetime.now()).strftime('%d/%m/%Y %H:%M')"/></td>
-                                </tr>
-                            </table>
+                        <div class="col-5">
+                            <div style="background-color: #f8f9fa; border: 1px solid #dee2e6; border-radius: 4px; padding: 6px 10px; font-size: 9px; line-height: 1.45;">
+                                <div class="d-flex justify-content-between">
+                                    <span class="text-muted"><strong>Periodo:</strong></span>
+                                    <span><t t-esc="date_from"/> al <t t-esc="date_to"/></span>
+                                </div>
+                                <div class="d-flex justify-content-between">
+                                    <span class="text-muted"><strong>Registros:</strong></span>
+                                    <span><t t-esc="len(sorted_docs)"/> checadas</span>
+                                </div>
+                                <div class="d-flex justify-content-between">
+                                    <span class="text-muted"><strong>Emisión:</strong></span>
+                                    <span><t t-esc="context_timestamp(datetime.datetime.now()).strftime('%d/%m/%Y %H:%M')"/></span>
+                                </div>
+                            </div>
                         </div>
                     </div>
 
-                    <table class="table table-sm o_main_table" style="font-size: 9px; border-collapse: collapse;">
+                    <table class="table table-sm o_main_table" style="width: 100%; font-size: 8.8px; border-collapse: collapse;">
                         <thead>
-                            <tr style="background-color: var(--primary, #1f3a60); color: #ffffff;">
-                                <th style="padding: 6px 5px;">Fecha</th>
-                                <th style="padding: 6px 5px;">Empleado</th>
-                                <th class="text-center" style="padding: 6px 5px;">Entrada</th>
-                                <th class="text-center" style="padding: 6px 5px;">Almuerzo</th>
-                                <th class="text-center" style="padding: 6px 5px;">Comida</th>
-                                <th class="text-center" style="padding: 6px 5px;">Salida</th>
-                                <th class="text-end" style="padding: 6px 5px;">Descanso</th>
-                                <th class="text-end" style="padding: 6px 5px;">Trabajado</th>
-                                <th style="padding: 6px 5px; width: 28%;">Observaciones</th>
+                            <tr style="background-color: var(--primary, #9e1b1b); color: #ffffff;">
+                                <th style="padding: 6px 5px; width: 8%;">Fecha</th>
+                                <th style="padding: 6px 5px; width: 19%;">Empleado</th>
+                                <th class="text-center" style="padding: 6px 5px; width: 6%;">Entrada</th>
+                                <th class="text-center" style="padding: 6px 5px; width: 10%;">Almuerzo</th>
+                                <th class="text-center" style="padding: 6px 5px; width: 10%;">Comida</th>
+                                <th class="text-center" style="padding: 6px 5px; width: 7%;">Salida</th>
+                                <th class="text-end" style="padding: 6px 5px; width: 7%;">Descanso</th>
+                                <th class="text-end" style="padding: 6px 5px; width: 7%;">Trabajado</th>
+                                <th style="padding: 6px 5px; width: 26%;">Observaciones</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -122,7 +155,7 @@
                                     </td>
                                     <td class="text-center" style="padding: 5px; white-space: nowrap;">
                                         <span t-if="o.check_out" t-esc="context_timestamp(o.check_out).strftime('%H:%M')"/>
-                                        <span t-else="" class="badge text-bg-warning" style="font-size: 8px;">En turno</span>
+                                        <span t-else="" class="badge text-bg-warning" style="font-size: 7.8px;">En turno</span>
                                     </td>
                                     <td class="text-end" style="padding: 5px; white-space: nowrap;">
                                         <span t-esc="'%02d:%02d' % (break_mins // 60, break_mins % 60)"/>
@@ -130,7 +163,7 @@
                                     <td class="text-end" style="padding: 5px; white-space: nowrap; font-weight: 600;">
                                         <span t-esc="'%02d:%02d' % (work_mins // 60, work_mins % 60)"/>
                                     </td>
-                                    <td style="padding: 5px; font-size: 8.5px;">
+                                    <td style="padding: 5px; font-size: 8.3px;">
                                         <span t-if="o.observaciones" style="color: #842029;" t-esc="o.observaciones"/>
                                         <span t-else="" style="color: #198754;">Sin incidencias</span>
                                     </td>
@@ -138,7 +171,7 @@
                             </t>
                         </tbody>
                         <tfoot>
-                            <tr style="border-top: 2px solid var(--primary, #1f3a60); background-color: #eef2f7; font-weight: 700;">
+                            <tr style="border-top: 2px solid var(--primary, #9e1b1b); background-color: #f3f4f6; font-weight: 700;">
                                 <td colspan="6" class="text-end" style="padding: 6px 5px;">
                                     TOTALES (<span t-esc="len(sorted_docs)"/> registros · <span t-esc="incident_count"/> con observación):
                                 </td>
@@ -152,23 +185,8 @@
                             </tr>
                         </tfoot>
                     </table>
-
-                    <div class="row mt-5 pt-3" style="page-break-inside: avoid;">
-                        <div class="col-4 offset-1 text-center">
-                            <div style="border-top: 1px solid #495057; padding-top: 4px; font-size: 9px;">
-                                <strong>Elaboró / Recursos Humanos</strong><br/>
-                                <span class="text-muted" t-esc="env.user.name"/>
-                            </div>
-                        </div>
-                        <div class="col-4 offset-2 text-center">
-                            <div style="border-top: 1px solid #495057; padding-top: 4px; font-size: 9px;">
-                                <strong>Vo. Bo. / Gerencia de Operaciones</strong><br/>
-                                <span class="text-muted" t-esc="company.name"/>
-                            </div>
-                        </div>
-                    </div>
                 </div>
-            </t>
+            </div>
         </t>
     </template>
 </odoo>
