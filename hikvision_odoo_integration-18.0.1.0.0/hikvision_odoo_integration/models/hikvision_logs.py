@@ -558,6 +558,8 @@ class HrAttendance(models.Model):
 
         if status == 'checkOut':
             if open_att:
+                if open_att.wrong_checkout_as_checkin and (punch_dt - open_att.check_in).total_seconds() < 2700:
+                    return open_att
                 if punch_dt >= open_att.check_in:
                     open_att.write({'check_out': punch_dt})
                 return open_att
