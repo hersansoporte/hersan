@@ -131,10 +131,16 @@
         <field name="model">hr.attendance</field>
         <field name="inherit_id" ref="hr_attendance.hr_attendance_view_form"/>
         <field name="arch" type="xml">
-            <xpath expr="//field[@name='observaciones']" position="after">
-                <field name="excepcion_autorizada"/>
-                <field name="motivo_excepcion" invisible="not excepcion_autorizada" required="excepcion_autorizada"/>
-                <field name="nota_excepcion" invisible="not excepcion_autorizada" placeholder="Ej. Consulta IMSS 15:30 / Trámite personal"/>
+            <xpath expr="//sheet" position="inside">
+                <group string="Permiso / Excepción Autorizada">
+                    <group>
+                        <field name="excepcion_autorizada"/>
+                        <field name="motivo_excepcion" invisible="not excepcion_autorizada" required="excepcion_autorizada"/>
+                    </group>
+                    <group>
+                        <field name="nota_excepcion" invisible="not excepcion_autorizada" placeholder="Ej. Consulta IMSS 15:30 / Trámite personal"/>
+                    </group>
+                </group>
             </xpath>
         </field>
     </record>
