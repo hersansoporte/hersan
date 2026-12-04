@@ -95,6 +95,26 @@ class HrAttendance(models.Model):
         store=True,
         readonly=True,
     )
+    excepcion_autorizada = fields.Boolean(
+        string='Excepción autorizada',
+        default=False,
+        tracking=True,
+        help='Marcar si el operador cuenta con permiso autorizado (cita médica, permiso personal, etc.).',
+    )
+    motivo_excepcion = fields.Selection(
+        selection=[
+            ('cita_medica', 'Cita médica'),
+            ('permiso_personal', 'Permiso personal'),
+            ('comision', 'Comisión de trabajo'),
+            ('otro', 'Otro permiso autorizado'),
+        ],
+        string='Motivo de excepción',
+        tracking=True,
+    )
+    nota_excepcion = fields.Char(
+        string='Detalle de excepción',
+        tracking=True,
+    )
 
     def _get_employee_local_tz(self, employee):
         contract = getattr(employee, 'contract_id', False)
@@ -315,6 +335,20 @@ class HrAttendance(models.Model):
             total_week = sum(week_recs.mapped('worked_hours'))
             attendance.weekly_worked_hours = max(0.0, total_week)
 
+    def _get_approved_leaves_for_day(self, local_tz, local_in):
+        if 'hr.leave' not in self.env or not self.employee_id:
+            return []
+        day_start_local = local_in.replace(hour=0, minute=0, second=0, microsecond=0)
+        day_end_local = day_start_local + timedelta(days=1)
+        day_start_utc = day_start_local.astimezone(pytz.UTC).replace(tzinfo=None)
+        day_end_utc = day_end_local.astimezone(pytz.UTC).replace(tzinfo=None)
+        return self.env['hr.leave'].sudo().search([
+            ('employee_id', '=', self.employee_id.id),
+            ('state', '=', 'validate'),
+            ('date_from', '<', day_end_utc),
+            ('date_to', '>', day_start_utc),
+        ], order='date_from asc')
+
     @api.depends(
         'employee_id',
         'check_in',
@@ -325,8 +359,12 @@ class HrAttendance(models.Model):
         'comida_in',
         'missing_checkin_punch',
         'wrong_checkout_as_checkin',
+        'excepcion_autorizada',
+        'motivo_excepcion',
+        'nota_excepcion',
     )
     def _compute_observaciones(self):
+        motivo_labels = dict(self._fields['motivo_excepcion'].selection)
         for attendance in self:
             if not attendance.employee_id or not attendance.check_in:
                 attendance.observaciones = False
@@ -335,17 +373,30 @@ class HrAttendance(models.Model):
             notes = []
             local_tz = attendance._get_employee_local_tz(attendance.employee_id)
             sched = attendance._get_scheduled_shift_info(attendance.employee_id, attendance.check_in)
-
             local_in = pytz.UTC.localize(attendance.check_in).astimezone(local_tz)
+            approved_leaves = attendance._get_approved_leaves_for_day(local_tz, local_in)
+
+            morning_leave = False
+            afternoon_leave = False
+            for lv in approved_leaves:
+                lv_start = pytz.UTC.localize(lv.date_from).astimezone(local_tz)
+                lv_end = pytz.UTC.localize(lv.date_to).astimezone(local_tz)
+                if sched['start_utc']:
+                    sched_in = pytz.UTC.localize(sched['start_utc']).astimezone(local_tz)
+                    if lv_start <= sched_in + timedelta(minutes=15) and local_in <= lv_end + timedelta(minutes=15):
+                        morning_leave = lv
+                if sched['end_utc']:
+                    sched_out = pytz.UTC.localize(sched['end_utc']).astimezone(local_tz)
+                    if lv_end >= sched_out - timedelta(minutes=15):
+                        afternoon_leave = lv
 
             if attendance.wrong_checkout_as_checkin:
                 notes.append("Marcó Salida en checador al entrar (ajustado a Entrada)")
 
-            # 1. Excepción por omisión de Entrada o Llegada tarde
             if attendance.missing_checkin_punch:
                 local_first = pytz.UTC.localize(attendance.missing_checkin_punch).astimezone(local_tz)
                 late_suffix = ""
-                if sched['start_utc']:
+                if sched['start_utc'] and not attendance.excepcion_autorizada and not morning_leave:
                     local_sched_in = pytz.UTC.localize(sched['start_utc']).astimezone(local_tz)
                     if local_first.replace(second=0, microsecond=0) > local_sched_in.replace(second=0, microsecond=0):
                         late_suffix = " - Llegó tarde"
@@ -358,10 +409,14 @@ class HrAttendance(models.Model):
                 in_cmp = local_in.replace(second=0, microsecond=0)
                 sched_in_cmp = local_sched_in.replace(second=0, microsecond=0)
                 if in_cmp > sched_in_cmp:
-                    late_mins = int((in_cmp - sched_in_cmp).total_seconds() // 60)
-                    notes.append(f"Llegó tarde ({local_in.strftime('%H:%M')}, +{late_mins} min)")
+                    if morning_leave:
+                        lv_s = pytz.UTC.localize(morning_leave.date_from).astimezone(local_tz).strftime('%H:%M')
+                        lv_e = pytz.UTC.localize(morning_leave.date_to).astimezone(local_tz).strftime('%H:%M')
+                        notes.append(f"Entrada autorizada: {morning_leave.holiday_status_id.name} ({lv_s} - {lv_e})")
+                    elif not attendance.excepcion_autorizada:
+                        late_mins = int((in_cmp - sched_in_cmp).total_seconds() // 60)
+                        notes.append(f"Llegó tarde ({local_in.strftime('%H:%M')}, +{late_mins} min)")
 
-            # 2. Regreso tarde del almuerzo
             if (
                 attendance.almuerzo_out
                 and attendance.almuerzo_in
@@ -372,7 +427,6 @@ class HrAttendance(models.Model):
                 if alm_mins > allowed_alm:
                     notes.append(f"Regresó tarde del almuerzo ({alm_mins} min / {allowed_alm} min)")
 
-            # 3. Regreso tarde de la comida
             if (
                 attendance.comida_out
                 and attendance.comida_in
@@ -383,15 +437,32 @@ class HrAttendance(models.Model):
                 if com_mins > allowed_com:
                     notes.append(f"Regresó tarde de la comida ({com_mins} min / {allowed_com} min)")
 
-            # 4. Salida tarde
             if attendance.check_out and sched['end_utc']:
                 local_out = pytz.UTC.localize(attendance.check_out).astimezone(local_tz)
                 local_sched_out = pytz.UTC.localize(sched['end_utc']).astimezone(local_tz)
                 out_cmp = local_out.replace(second=0, microsecond=0)
                 sched_out_cmp = local_sched_out.replace(second=0, microsecond=0)
-                extra_out_mins = int((out_cmp - sched_out_cmp).total_seconds() // 60)
-                if extra_out_mins > attendance.EXIT_GRACE_MINUTES:
-                    notes.append(f"Se fue tarde ({local_out.strftime('%H:%M')}, +{extra_out_mins} min)")
+                diff_out_mins = int((out_cmp - sched_out_cmp).total_seconds() // 60)
+                if diff_out_mins < -5:
+                    if afternoon_leave:
+                        lv_s = pytz.UTC.localize(afternoon_leave.date_from).astimezone(local_tz).strftime('%H:%M')
+                        lv_e = pytz.UTC.localize(afternoon_leave.date_to).astimezone(local_tz).strftime('%H:%M')
+                        notes.append(f"Salida autorizada: {afternoon_leave.holiday_status_id.name} ({lv_s} - {lv_e})")
+                    elif not attendance.excepcion_autorizada:
+                        notes.append(f"Salió temprano ({local_out.strftime('%H:%M')}, {abs(diff_out_mins)} min antes)")
+                elif diff_out_mins > attendance.EXIT_GRACE_MINUTES:
+                    notes.append(f"Se fue tarde ({local_out.strftime('%H:%M')}, +{diff_out_mins} min)")
+            elif afternoon_leave:
+                lv_s = pytz.UTC.localize(afternoon_leave.date_from).astimezone(local_tz).strftime('%H:%M')
+                lv_e = pytz.UTC.localize(afternoon_leave.date_to).astimezone(local_tz).strftime('%H:%M')
+                notes.append(f"Permiso aprobado: {afternoon_leave.holiday_status_id.name} ({lv_s} - {lv_e})")
+
+            if attendance.excepcion_autorizada:
+                motivo_txt = motivo_labels.get(attendance.motivo_excepcion, 'Permiso autorizado')
+                if attendance.nota_excepcion:
+                    notes.append(f"Excepción autorizada: {motivo_txt} ({attendance.nota_excepcion})")
+                else:
+                    notes.append(f"Excepción autorizada: {motivo_txt}")
 
             attendance.observaciones = " | ".join(notes) if notes else False
 
@@ -572,3 +643,22 @@ class HrAttendance(models.Model):
             vals = self._build_missing_checkin_vals(employee, punch_dt)
             vals['check_out'] = punch_dt
             return self.create(vals)
+
+
+class HrLeave(models.Model):
+    _inherit = 'hr.leave'
+
+    def write(self, vals):
+        res = super().write(vals)
+        if vals.get('state') == 'validate' and 'hr.attendance' in self.env:
+            Attendance = self.env['hr.attendance'].sudo()
+            for leave in self:
+                if leave.employee_id and leave.date_from and leave.date_to:
+                    atts = Attendance.search([
+                        ('employee_id', '=', leave.employee_id.id),
+                        ('check_in', '>=', leave.date_from - timedelta(days=1)),
+                        ('check_in', '<=', leave.date_to + timedelta(days=1)),
+                    ])
+                    if atts:
+                        atts._compute_observaciones()
+        return res
