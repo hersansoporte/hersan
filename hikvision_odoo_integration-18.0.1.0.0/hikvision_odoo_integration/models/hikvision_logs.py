@@ -484,9 +484,26 @@ class HrAttendance(models.Model):
             ])
             if week_recs:
                 total_week = max(0.0, sum(week_recs.mapped('worked_hours')))
-                week_recs.with_context(skip_weekly_sync=True).write({
-                    'weekly_worked_hours': total_week,
-                })
+                locked_ids = set()
+                if 'hr.work.entry' in self.env and 'attendance_id' in self.env['hr.work.entry']._fields:
+                    locked_ids = set(
+                        self.env['hr.work.entry'].sudo().search([
+                            ('attendance_id', 'in', week_recs.ids),
+                            ('state', '=', 'validated'),
+                        ]).mapped('attendance_id').ids
+                    )
+                writable_recs = week_recs.filtered(lambda r: r.id not in locked_ids)
+                if writable_recs:
+                    writable_recs.with_context(skip_weekly_sync=True).write({
+                        'weekly_worked_hours': total_week,
+                    })
+                locked_recs = week_recs.filtered(lambda r: r.id in locked_ids)
+                if locked_recs:
+                    self.env.cr.execute(
+                        "UPDATE hr_attendance SET weekly_worked_hours = %s WHERE id IN %s",
+                        (total_week, tuple(locked_recs.ids)),
+                    )
+                    locked_recs.invalidate_recordset(['weekly_worked_hours'])
 
     @api.model_create_multi
     def create(self, vals_list):

@@ -200,7 +200,26 @@ class HikvisionDevice(models.Model):
         safe_checkout = self._get_scheduled_checkout_for_checkin(
             employee, open_att.check_in, new_checkin_utc, local_tz
         )
-        open_att.sudo().write({"check_out": safe_checkout})
+        is_validated = False
+        if 'hr.work.entry' in self.env and 'attendance_id' in self.env['hr.work.entry']._fields:
+            is_validated = bool(self.env['hr.work.entry'].sudo().search_count([
+                ('attendance_id', '=', open_att.id),
+                ('state', '=', 'validated'),
+            ]))
+        if is_validated:
+            _logger.warning(
+                "Skipping stale checkout close on attendance %s (employee %s): linked to validated work entry.",
+                open_att.id, employee.name,
+            )
+            return
+        try:
+            with self.env.cr.savepoint():
+                open_att.sudo().write({"check_out": safe_checkout})
+        except UserError as exc:
+            _logger.warning(
+                "Could not close stale attendance %s (employee %s): %s",
+                open_att.id, employee.name, exc,
+            )
 
     def _sanitize_open_attendances(self, employee, reference_time, local_tz):
         """Close any stale or out-of-order open attendances that sit before a newer record."""
