@@ -12,6 +12,7 @@
 ################################################################################
 from datetime import datetime, time, timedelta
 import pytz
+from odoo.exceptions import UserError
 from odoo import api, fields, models
 
 
@@ -576,6 +577,39 @@ class HrAttendance(models.Model):
             'missing_checkin_punch': punch_dt if sched_start else False,
         }
 
+    def _is_attendance_locked_by_work_entry(self, att):
+        if not att:
+            return False
+        if 'hr.work.entry' in self.env and 'attendance_id' in self.env['hr.work.entry']._fields:
+            return bool(self.env['hr.work.entry'].sudo().search_count([
+                ('attendance_id', 'in', att.ids),
+                ('state', '=', 'validated'),
+            ]))
+        return False
+
+    def _safe_attendance_write(self, att, vals, is_stale_close=False):
+        if not att or not vals:
+            return False
+        if self._is_attendance_locked_by_work_entry(att):
+            if is_stale_close and 'check_out' in vals:
+                self.env.cr.execute(
+                    "UPDATE hr_attendance SET check_out = %s WHERE id IN %s",
+                    (vals['check_out'], tuple(att.ids)),
+                )
+                att.invalidate_recordset(['check_out'])
+            return False
+        try:
+            with self.env.cr.savepoint():
+                return att.write(vals)
+        except UserError:
+            if is_stale_close and 'check_out' in vals:
+                self.env.cr.execute(
+                    "UPDATE hr_attendance SET check_out = %s WHERE id IN %s",
+                    (vals['check_out'], tuple(att.ids)),
+                )
+                att.invalidate_recordset(['check_out'])
+            return False
+
     @api.model
     def _process_hikvision_punch(self, employee, punch_dt, status):
         open_att = self.search([
@@ -591,7 +625,7 @@ class HrAttendance(models.Model):
                 or open_att.almuerzo_out
                 or open_att.check_in
             )
-            open_att.write({'check_out': fallback_out})
+            self._safe_attendance_write(open_att, {'check_out': fallback_out}, is_stale_close=True)
             open_att = self.env['hr.attendance']
 
         status = self._resolve_unlabeled_status(employee, open_att, punch_dt, status)
@@ -603,9 +637,9 @@ class HrAttendance(models.Model):
                     'check_in': punch_dt,
                 })
             if open_att.almuerzo_out and not open_att.almuerzo_in and not (open_att.comida_out and not open_att.comida_in):
-                open_att.write({'almuerzo_in': punch_dt})
+                self._safe_attendance_write(open_att, {'almuerzo_in': punch_dt})
             elif open_att.comida_out and not open_att.comida_in:
-                open_att.write({'comida_in': punch_dt})
+                self._safe_attendance_write(open_att, {'comida_in': punch_dt})
             return open_att
 
         if status == 'breakOut':
@@ -614,14 +648,14 @@ class HrAttendance(models.Model):
             slot = self._classify_break_slot(employee, punch_dt)
             if slot == 'almuerzo':
                 if not open_att.almuerzo_out:
-                    open_att.write({'almuerzo_out': punch_dt})
+                    self._safe_attendance_write(open_att, {'almuerzo_out': punch_dt})
                 elif not open_att.comida_out and punch_dt > (open_att.almuerzo_in or open_att.almuerzo_out):
-                    open_att.write({'comida_out': punch_dt})
+                    self._safe_attendance_write(open_att, {'comida_out': punch_dt})
             else:
                 if not open_att.comida_out:
-                    open_att.write({'comida_out': punch_dt})
+                    self._safe_attendance_write(open_att, {'comida_out': punch_dt})
                 elif not open_att.almuerzo_out and punch_dt > (open_att.comida_in or open_att.comida_out):
-                    open_att.write({
+                    self._safe_attendance_write(open_att, {
                         'almuerzo_out': open_att.comida_out,
                         'almuerzo_in': open_att.comida_in,
                         'comida_out': punch_dt,
@@ -633,15 +667,15 @@ class HrAttendance(models.Model):
             if not open_att:
                 return self.create(self._build_missing_checkin_vals(employee, punch_dt))
             if open_att.almuerzo_out and not open_att.almuerzo_in and not (open_att.comida_out and not open_att.comida_in):
-                open_att.write({'almuerzo_in': punch_dt})
+                self._safe_attendance_write(open_att, {'almuerzo_in': punch_dt})
             elif open_att.comida_out and not open_att.comida_in:
-                open_att.write({'comida_in': punch_dt})
+                self._safe_attendance_write(open_att, {'comida_in': punch_dt})
             else:
                 slot = self._classify_break_slot(employee, punch_dt)
                 if slot == 'almuerzo' and not open_att.almuerzo_in:
-                    open_att.write({'almuerzo_in': punch_dt})
+                    self._safe_attendance_write(open_att, {'almuerzo_in': punch_dt})
                 elif not open_att.comida_in:
-                    open_att.write({'comida_in': punch_dt})
+                    self._safe_attendance_write(open_att, {'comida_in': punch_dt})
             return open_att
 
         if status == 'checkOut':
@@ -649,7 +683,7 @@ class HrAttendance(models.Model):
                 if open_att.wrong_checkout_as_checkin and (punch_dt - open_att.check_in).total_seconds() < 2700:
                     return open_att
                 if punch_dt >= open_att.check_in:
-                    open_att.write({'check_out': punch_dt})
+                    self._safe_attendance_write(open_att, {'check_out': punch_dt})
                 return open_att
             if self._is_shift_arrival_window(employee, punch_dt):
                 return self.create({
