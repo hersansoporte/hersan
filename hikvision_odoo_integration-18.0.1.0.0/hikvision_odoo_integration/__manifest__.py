@@ -41,6 +41,7 @@
         'wizard/hikvision_management_views.xml',
         'views/hikvision_logs_views.xml',
         'report/attendance_report.xml',
+        'report/weekly_attendance_report.xml',
         'views/attendance_approval_views.xml',
         'views/hikvision_device_views.xml',
         'views/hikvision_employee_attendance_views.xml',
