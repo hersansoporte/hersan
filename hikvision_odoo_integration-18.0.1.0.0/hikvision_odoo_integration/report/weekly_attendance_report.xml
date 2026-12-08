@@ -205,7 +205,7 @@
 
     <menuitem id="menu_hikvision_weekly_attendance_report"
               name="Resumen Semanal por Empleado"
-              parent="hr_attendance.menu_hr_attendance_report"
+              parent="hr_attendance.menu_hr_attendance_reporting"
               action="action_hikvision_weekly_attendance_wizard"
               groups="hr_attendance.group_hr_attendance_officer"
               sequence="25"/>
