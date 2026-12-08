@@ -212,9 +212,29 @@ class HikvisionDevice(models.Model):
                 open_att.id, employee.name,
             )
             return
+        overlapping_closed = self.env["hr.attendance"].sudo().search([
+            ("employee_id", "=", employee.id),
+            ("id", "!=", open_att.id),
+            ("check_out", "!=", False),
+            ("check_in", "<=", open_att.check_in + timedelta(minutes=15)),
+            ("check_out", ">=", open_att.check_in - timedelta(minutes=15)),
+        ], limit=1)
+        if overlapping_closed:
+            _logger.warning(
+                "Removing orphan duplicate open attendance %s (employee %s, check_in %s): already covered by closed attendance %s.",
+                open_att.id, employee.name, open_att.check_in, overlapping_closed.id,
+            )
+            open_att.sudo().unlink()
+            return
         try:
             with self.env.cr.savepoint():
                 open_att.sudo().write({"check_out": safe_checkout})
+        except ValidationError as exc:
+            _logger.warning(
+                "Stale attendance %s (employee %s) overlaps existing record (%s); removing orphan duplicate.",
+                open_att.id, employee.name, exc,
+            )
+            open_att.sudo().unlink()
         except UserError as exc:
             _logger.warning(
                 "Could not close stale attendance %s (employee %s): %s",
@@ -565,6 +585,15 @@ class HikvisionDevice(models.Model):
             ("comida_in", "=", pass_time),
         ], limit=1)
         if duplicate:
+            return "skipped"
+
+        already_covered = Attendance.search([
+            ("employee_id", "=", employee.id),
+            ("check_out", "!=", False),
+            ("check_in", "<=", pass_time + timedelta(minutes=15)),
+            ("check_out", ">=", pass_time - timedelta(minutes=15)),
+        ], limit=1)
+        if already_covered:
             return "skipped"
 
         self._sanitize_open_attendances(employee, pass_time, local_tz)
