@@ -562,18 +562,21 @@ class HrAttendance(models.Model):
         return 'almuerzo' if punch_hour < 12.5 else 'comida'
 
     def _build_missing_checkin_vals(self, employee, punch_dt):
-        """Fill check_in with scheduled shift start when employee missed checkIn punch."""
+        """Fill check_in with scheduled shift start without overlapping prior attendances."""
         sched = self._get_scheduled_shift_info(employee, punch_dt)
         sched_start = sched['start_utc']
-        if sched_start and sched_start <= punch_dt:
-            return {
-                'employee_id': employee.id,
-                'check_in': sched_start,
-                'missing_checkin_punch': punch_dt,
-            }
+        checkin_val = sched_start if (sched_start and sched_start <= punch_dt) else punch_dt
+
+        prev_att = self.sudo().search([
+            ('employee_id', '=', employee.id),
+            ('check_in', '<=', punch_dt),
+        ], order='check_out desc, check_in desc', limit=1)
+        if prev_att and prev_att.check_out and prev_att.check_out >= checkin_val:
+            checkin_val = min(punch_dt, prev_att.check_out + timedelta(seconds=1))
+
         return {
             'employee_id': employee.id,
-            'check_in': punch_dt,
+            'check_in': checkin_val,
             'missing_checkin_punch': punch_dt if sched_start else False,
         }
 
@@ -629,6 +632,16 @@ class HrAttendance(models.Model):
             open_att = self.env['hr.attendance']
 
         status = self._resolve_unlabeled_status(employee, open_att, punch_dt, status)
+
+        if not open_att:
+            covering_closed = self.sudo().search([
+                ('employee_id', '=', employee.id),
+                ('check_out', '!=', False),
+                ('check_in', '<=', punch_dt + timedelta(minutes=5)),
+                ('check_out', '>=', punch_dt - timedelta(hours=2)),
+            ], order='check_out desc', limit=1)
+            if covering_closed:
+                return covering_closed
 
         if status == 'checkIn':
             if not open_att:
