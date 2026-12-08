@@ -1,346 +1,202 @@
 <?xml version="1.0" encoding="utf-8"?>
 <odoo>
-    <record id="paperformat_hersan_weekly_attendance" model="report.paperformat">
-        <field name="name">HERSAN Resumen Semanal Asistencia (Carta Horizontal)</field>
-        <field name="default" eval="False"/>
-        <field name="format">Letter</field>
-        <field name="orientation">Landscape</field>
-        <field name="margin_top">8</field>
-        <field name="margin_bottom">8</field>
-        <field name="margin_left">8</field>
-        <field name="margin_right">8</field>
-        <field name="header_line" eval="False"/>
-        <field name="header_spacing">0</field>
-        <field name="dpi">96</field>
-    </record>
-
-    <template id="report_weekly_attendance_doc">
-        <t t-call="web.html_container">
-            <t t-set="total_pages" t-value="len(employee_sheets)"/>
-            <t t-foreach="employee_sheets" t-as="sheet">
-                <t t-set="page_num" t-value="sheet_index + 1"/>
-                <div class="page" style="font-family: 'DejaVu Sans', Arial, Helvetica, sans-serif; font-size: 8.5pt; color: #1E293B; page-break-after: always;">
-                    <style>
-                        .hersan-header-table { width: 100%; border-collapse: collapse; margin-bottom: 6px; border-bottom: 2.5px solid #1B365D; padding-bottom: 4px; }
-                        .hersan-title { font-size: 14pt; font-weight: 700; color: #1B365D; letter-spacing: 0.4px; margin: 0; }
-                        .hersan-subtitle { font-size: 8pt; color: #475569; margin-top: 2px; }
-                        .meta-box { border: 1px solid #CBD5E1; background-color: #F8FAFC; border-radius: 3px; padding: 4px 8px; font-size: 8pt; }
-                        .emp-strip { width: 100%; border-collapse: collapse; margin-bottom: 6px; border: 1px solid #1B365D; }
-                        .emp-strip th { background-color: #1B365D; color: #FFFFFF; font-size: 7pt; font-weight: 700; text-transform: uppercase; padding: 3px 6px; text-align: left; border-right: 1px solid #334E7B; }
-                        .emp-strip td { background-color: #F1F5F9; color: #0F172A; font-size: 8.5pt; font-weight: 700; padding: 4px 6px; border-right: 1px solid #CBD5E1; }
-                        .section-banner { background-color: #1B365D; color: #FFFFFF; font-size: 7.5pt; font-weight: 700; letter-spacing: 0.5px; text-transform: uppercase; padding: 3px 7px; border: 1px solid #1B365D; }
-                        .kpi-wrapper { width: 100%; border-collapse: collapse; margin-bottom: 7px; }
-                        .kpi-wrapper &gt; tbody &gt; tr &gt; td { vertical-align: top; padding: 0; }
-                        .kpi-subtable { width: 100%; border-collapse: collapse; font-size: 7.5pt; }
-                        .kpi-subtable th { background-color: #E2E8F0; color: #1E293B; font-weight: 700; padding: 2.5px 4px; border: 1px solid #94A3B8; text-align: center; }
-                        .kpi-subtable td { padding: 2.5px 5px; border: 1px solid #CBD5E1; color: #0F172A; }
-                        .kpi-label { background-color: #F8FAFC; font-weight: 600; text-align: left; }
-                        .kpi-val { text-align: center; font-weight: 700; }
-                        .kpi-total-row td { background-color: #E8EEF5; font-weight: 700; border-top: 1.5px solid #1B365D; }
-                        .detail-table { width: 100%; border-collapse: collapse; font-size: 7.2pt; margin-bottom: 8px; }
-                        .detail-table th { background-color: #1B365D; color: #FFFFFF; font-weight: 700; padding: 3px 3px; border: 1px solid #334E7B; text-align: center; line-height: 1.15; }
-                        .detail-table th.sub-th { background-color: #2B4C7E; font-size: 6.8pt; padding: 2px 3px; }
-                        .detail-table td { padding: 3.5px 3px; border: 1px solid #CBD5E1; text-align: center; color: #0F172A; }
-                        .row-even td { background-color: #FFFFFF; }
-                        .row-odd td { background-color: #F8FAFC; }
-                        .row-rest td { background-color: #F1F5F9; color: #64748B; }
-                        .row-absent td { background-color: #FEF2F2; }
-                        .row-late td { background-color: #FFFBEB; }
-                        .tot-row td { background-color: #E2E8F0; font-weight: 700; color: #0F172A; border-top: 2px solid #1B365D; border-bottom: 2px solid #1B365D; padding: 4px 3px; }
-                        .sig-table { width: 100%; border-collapse: collapse; margin-top: 6px; margin-bottom: 6px; }
-                        .sig-box { border: 1px solid #CBD5E1; background-color: #FAFAF9; border-radius: 3px; padding: 5px 12px 6px 12px; text-align: center; }
-                        .sig-title { font-size: 7.5pt; font-weight: 700; color: #1B365D; text-transform: uppercase; letter-spacing: 0.4px; }
-                        .sig-space { height: 34px; }
-                        .sig-line { border-top: 1px solid #334155; width: 82%; margin: 0 auto 3px auto; }
-                        .sig-name { font-size: 8pt; font-weight: 700; color: #0F172A; }
-                        .sig-role { font-size: 7pt; color: #64748B; }
-                        .hersan-footer { width: 100%; border-collapse: collapse; border-top: 1.5px solid #1B365D; padding-top: 4px; font-size: 7pt; color: #475569; margin-top: 4px; }
-                    </style>
-
-                    <!-- ENCABEZADO CORPORATIVO HERSAN HITECH -->
-                    <table class="hersan-header-table">
-                        <tr>
-                            <td style="width: 18%; vertical-align: middle;">
-                                <img t-if="company.logo" t-att-src="image_data_uri(company.logo)" style="max-height: 44px; max-width: 145px;" alt="HERSAN HITECH"/>
-                                <div t-if="not company.logo" style="font-weight: 800; font-size: 13pt; color: #1B365D; line-height: 1.1;">
-                                    HERSAN<br/><span style="font-size: 7pt; font-weight: 600; color: #475569;">HI-TECH IN PLASTICS.</span>
-                                </div>
-                            </td>
-                            <td style="width: 52%; vertical-align: middle; padding-left: 6px;">
-                                <div class="hersan-title">RESUMEN SEMANAL DE ASISTENCIA</div>
-                                <div class="hersan-subtitle">Control Biométrico Hikvision · <strong>HERSAN HITECH</strong></div>
-                            </td>
-                            <td style="width: 30%; vertical-align: middle; text-align: right;">
-                                <div class="meta-box">
-                                    <div><strong>Semana:</strong> <span t-esc="week_start_str"/> al <span t-esc="week_end_str"/></div>
-                                    <div><strong>Días laborados:</strong> <span t-esc="sheet['kpi']['total_days']"/> días</div>
-                                    <div><strong>Emisión:</strong> <span t-esc="issued_at_str"/></div>
-                                </div>
-                            </td>
-                        </tr>
-                    </table>
-
-                    <!-- BANDA DE IDENTIFICACIÓN DEL EMPLEADO -->
-                    <table class="emp-strip">
-                        <tr>
-                            <th style="width: 15%;">ID Biométrico</th>
-                            <th style="width: 35%;">Nombre Completo</th>
-                            <th style="width: 25%;">Departamento</th>
-                            <th style="width: 25%; border-right: none;">Horario Asignado</th>
-                        </tr>
-                        <tr>
-                            <td t-esc="sheet['biometric_id']"/>
-                            <td t-esc="sheet['employee_name']"/>
-                            <td t-esc="sheet['department_name']"/>
-                            <td style="border-right: none;" t-esc="sheet['schedule_name']"/>
-                        </tr>
-                    </table>
-
-                    <!-- BLOQUE 1: RESUMEN GENERAL DE LA SEMANA -->
-                    <div class="section-banner">Resumen General de la Semana</div>
-                    <table class="kpi-wrapper">
-                        <tr>
-                            <td style="width: 27%; padding-right: 4px;">
-                                <table class="kpi-subtable">
-                                    <tr>
-                                        <th style="width: 48%;">Jornada</th>
-                                        <th style="width: 22%;">Días</th>
-                                        <th style="width: 30%;">Duración</th>
-                                    </tr>
-                                    <tr>
-                                        <td class="kpi-label">Día laborable</td>
-                                        <td class="kpi-val" t-esc="sheet['kpi']['workday_days']"/>
-                                        <td class="kpi-val" t-esc="sheet['kpi']['workday_hours']"/>
-                                    </tr>
-                                    <tr>
-                                        <td class="kpi-label">Fin de semana</td>
-                                        <td class="kpi-val" t-esc="sheet['kpi']['weekend_days']"/>
-                                        <td class="kpi-val" t-esc="sheet['kpi']['weekend_hours']"/>
-                                    </tr>
-                                    <tr class="kpi-total-row">
-                                        <td class="kpi-label" style="background-color: #E8EEF5;">Total</td>
-                                        <td class="kpi-val" t-esc="sheet['kpi']['total_days']"/>
-                                        <td class="kpi-val" t-esc="sheet['kpi']['total_hours']"/>
-                                    </tr>
-                                </table>
-                            </td>
-
-                            <td style="width: 27%; padding-right: 4px;">
-                                <table class="kpi-subtable">
-                                    <tr>
-                                        <th style="width: 70%;">Horas Extra</th>
-                                        <th style="width: 30%;">Duración</th>
-                                    </tr>
-                                    <tr>
-                                        <td class="kpi-label">H. extra día laboral</td>
-                                        <td class="kpi-val" t-esc="sheet['kpi']['ot_workday_hours']"/>
-                                    </tr>
-                                    <tr>
-                                        <td class="kpi-label">H. extra fin de semana</td>
-                                        <td class="kpi-val" t-esc="sheet['kpi']['ot_weekend_hours']"/>
-                                    </tr>
-                                    <tr class="kpi-total-row">
-                                        <td class="kpi-label" style="background-color: #E8EEF5;">Duración total</td>
-                                        <td class="kpi-val" t-esc="sheet['kpi']['ot_total_hours']"/>
-                                    </tr>
-                                </table>
-                            </td>
-
-                            <td style="width: 24%; padding-right: 4px;">
-                                <table class="kpi-subtable">
-                                    <tr>
-                                        <th style="width: 46%;">Puntualidad</th>
-                                        <th style="width: 24%;">Veces</th>
-                                        <th style="width: 30%;">Duración</th>
-                                    </tr>
-                                    <tr>
-                                        <td class="kpi-label">Tarde (Retardos)</td>
-                                        <td class="kpi-val" t-esc="sheet['kpi']['late_count']"/>
-                                        <td class="kpi-val" t-esc="sheet['kpi']['late_hours']"/>
-                                    </tr>
-                                    <tr>
-                                        <td class="kpi-label">Salida temprana</td>
-                                        <td class="kpi-val" t-esc="sheet['kpi']['early_count']"/>
-                                        <td class="kpi-val" t-esc="sheet['kpi']['early_hours']"/>
-                                    </tr>
-                                    <tr class="kpi-total-row">
-                                        <td class="kpi-label" style="background-color: #E8EEF5;">Pausa acum.</td>
-                                        <td class="kpi-val">--</td>
-                                        <td class="kpi-val" t-esc="sheet['kpi']['total_break_hours']"/>
-                                    </tr>
-                                </table>
-                            </td>
-
-                            <td style="width: 22%;">
-                                <table class="kpi-subtable">
-                                    <tr>
-                                        <th style="width: 46%;">Incidencias</th>
-                                        <th style="width: 24%;">Días</th>
-                                        <th style="width: 30%;">Duración</th>
-                                    </tr>
-                                    <tr>
-                                        <td class="kpi-label">Ausente</td>
-                                        <td class="kpi-val" t-esc="sheet['kpi']['absent_days']"/>
-                                        <td class="kpi-val" t-esc="sheet['kpi']['absent_hours']"/>
-                                    </tr>
-                                    <tr>
-                                        <td class="kpi-label">Permiso / Salir</td>
-                                        <td class="kpi-val" t-esc="sheet['kpi']['leave_days']"/>
-                                        <td class="kpi-val">--</td>
-                                    </tr>
-                                    <tr class="kpi-total-row">
-                                        <td class="kpi-label" style="background-color: #E8EEF5;">Días laborados</td>
-                                        <td class="kpi-val" t-esc="sheet['kpi']['total_days']"/>
-                                        <td class="kpi-val" t-esc="sheet['kpi']['total_hours']"/>
-                                    </tr>
-                                </table>
-                            </td>
-                        </tr>
-                    </table>
-
-                    <!-- BLOQUE 2: DETALLES DIARIOS -->
-                    <div class="section-banner">Detalles Diarios de Asistencia</div>
-                    <table class="detail-table">
-                        <thead>
-                            <tr>
-                                <th rowspan="2" style="width: 6.5%;">Fecha</th>
-                                <th rowspan="2" style="width: 3.5%;">Día</th>
-                                <th colspan="2" style="width: 11%;">1 · Jornada</th>
-                                <th colspan="2" style="width: 9%;">2 · Almuerzo</th>
-                                <th colspan="2" style="width: 9%;">3 · Comida</th>
-                                <th rowspan="2" style="width: 5.5%;">Hrs.<br/>Trab.</th>
-                                <th rowspan="2" style="width: 5%;">Dur.<br/>Retraso</th>
-                                <th rowspan="2" style="width: 5%;">Salida<br/>Antic.</th>
-                                <th rowspan="2" style="width: 5%;">H. Extra<br/>D. Lab.</th>
-                                <th rowspan="2" style="width: 5%;">H. Extra<br/>Fin Sem.</th>
-                                <th rowspan="2" style="width: 5%;">Dur.<br/>Ausencia</th>
-                                <th rowspan="2" style="width: 4.5%;">Dur.<br/>Pausa</th>
-                                <th rowspan="2" style="width: 10%;">Estado de<br/>asistencia</th>
-                                <th rowspan="2" style="width: 16%;">Observaciones</th>
-                            </tr>
-                            <tr>
-                                <th class="sub-th">Entrada</th>
-                                <th class="sub-th">Salida</th>
-                                <th class="sub-th">Salida</th>
-                                <th class="sub-th">Regreso</th>
-                                <th class="sub-th">Salida</th>
-                                <th class="sub-th">Regreso</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            <t t-foreach="sheet['rows']" t-as="row">
-                                <t t-set="row_cls" t-value="'row-even' if row_index % 2 == 0 else 'row-odd'"/>
-                                <t t-if="row['status'] == 'Descanso'" t-set="row_cls" t-value="'row-rest'"/>
-                                <t t-if="row['status'] == 'Ausente'" t-set="row_cls" t-value="'row-absent'"/>
-                                <t t-if="'Tarde' in row['status']" t-set="row_cls" t-value="'row-late'"/>
-                                <tr t-att-class="row_cls">
-                                    <td style="font-weight: 600;" t-esc="row['date_str']"/>
-                                    <td style="font-weight: 600;" t-esc="row['day_name']"/>
-                                    <td t-esc="row['in_1']"/>
-                                    <td t-esc="row['out_1']"/>
-                                    <td t-esc="row['in_2']"/>
-                                    <td t-esc="row['out_2']"/>
-                                    <td t-esc="row['in_3']"/>
-                                    <td t-esc="row['out_3']"/>
-                                    <td style="font-weight: 700;" t-esc="row['worked_str']"/>
-                                    <td t-esc="row['late_str']"/>
-                                    <td t-esc="row['early_str']"/>
-                                    <td t-esc="row['ot_wd_str']"/>
-                                    <td t-esc="row['ot_we_str']"/>
-                                    <td t-esc="row['abs_str']"/>
-                                    <td t-esc="row['brk_str']"/>
-                                    <td style="font-weight: 700;" t-esc="row['status']"/>
-                                    <td style="text-align: left; padding-left: 4px;" t-esc="row['observations']"/>
-                                </tr>
-                            </t>
-                            <tr class="tot-row">
-                                <td colspan="8" style="text-align: right; padding-right: 6px;">
-                                    TOTALES DE LA SEMANA (<span t-esc="sheet['kpi']['total_days']"/> días laborados · <span t-esc="sheet['kpi']['late_count']"/> retardos · <span t-esc="sheet['kpi']['absent_days']"/> ausencias):
-                                </td>
-                                <td t-esc="sheet['kpi']['total_hours']"/>
-                                <td t-esc="sheet['kpi']['late_hours']"/>
-                                <td t-esc="sheet['kpi']['early_hours']"/>
-                                <td t-esc="sheet['kpi']['ot_workday_hours']"/>
-                                <td t-esc="sheet['kpi']['ot_weekend_hours']"/>
-                                <td t-esc="sheet['kpi']['absent_hours']"/>
-                                <td t-esc="sheet['kpi']['total_break_hours']"/>
-                                <td colspan="2" style="text-align: left; padding-left: 4px;">
-                                    H. Extra Total: <span t-esc="sheet['kpi']['ot_total_hours']"/>
-                                </td>
-                            </tr>
-                        </tbody>
-                    </table>
-
-                    <!-- BLOQUE 3: APARTADO DE FIRMA DE CONFORMIDAD -->
-                    <table class="sig-table">
-                        <tr>
-                            <td style="width: 48%; padding-right: 12px;">
-                                <div class="sig-box">
-                                    <div class="sig-title">Vo. Bo. Supervisor / Recursos Humanos</div>
-                                    <div class="sig-space"/>
-                                    <div class="sig-line"/>
-                                    <div class="sig-name">Validación HERSAN HITECH</div>
-                                    <div class="sig-role">Nombre y Firma de Autorización</div>
-                                </div>
-                            </td>
-                            <td style="width: 4%;"/>
-                            <td style="width: 48%; padding-left: 12px;">
-                                <div class="sig-box">
-                                    <div class="sig-title">Firma</div>
-                                    <div class="sig-space"/>
-                                    <div class="sig-line"/>
-                                    <div class="sig-name" t-esc="sheet['employee_name']"/>
-                                    <div class="sig-role">Firma de Conformidad del Empleado (ID: <span t-esc="sheet['biometric_id']"/>)</div>
-                                </div>
-                            </td>
-                        </tr>
-                    </table>
-
-                    <!-- PIE DE PÁGINA CORPORATIVO HERSAN HITECH -->
-                    <table class="hersan-footer">
-                        <tr>
-                            <td style="width: 55%; text-align: left;">
-                                <strong>HERSAN HITECH</strong> · AV DEL ZAPATERO 106, 37290 León, GUA, México · <strong>RFC:</strong> HHE820924SB9
-                            </td>
-                            <td style="width: 30%; text-align: center;">
-                                HERSAN HITECH · Control de Asistencia
-                            </td>
-                            <td style="width: 15%; text-align: right;">
-                                Página <strong t-esc="page_num"/> de <strong t-esc="total_pages"/>
-                            </td>
-                        </tr>
-                    </table>
-                </div>
-            </t>
-        </t>
-    </template>
-
     <record id="action_report_weekly_employee_attendance" model="ir.actions.report">
         <field name="name">Resumen Semanal por Empleado (PDF)</field>
         <field name="model">hr.attendance</field>
         <field name="report_type">qweb-pdf</field>
         <field name="report_name">hikvision_odoo_integration.report_weekly_attendance_doc</field>
         <field name="report_file">hikvision_odoo_integration.report_weekly_attendance_doc</field>
-        <field name="paperformat_id" ref="paperformat_hersan_weekly_attendance"/>
         <field name="print_report_name">'Resumen_Semanal_HERSAN_%s' % (time.strftime('%Y-%m-%d'))</field>
         <field name="binding_model_id" ref="hr_attendance.model_hr_attendance"/>
         <field name="binding_type">report</field>
+        <field name="paperformat_id" ref="paperformat_attendance_landscape"/>
     </record>
+
+    <template id="report_weekly_attendance_doc">
+        <t t-call="web.html_container">
+            <meta charset="utf-8"/>
+            <t t-set="company" t-value="company or env.company"/>
+
+            <!-- Encabezado corporativo identico al formato HERSAN / Facturas -->
+            <div class="header" style="font-size: 9px; color: #212529; border-bottom: 1.5px solid var(--primary, #9e1b1b); padding-bottom: 5px;">
+                <div class="row align-items-center">
+                    <div class="col-5">
+                        <img t-if="company.logo" t-att-src="image_data_uri(company.logo)" style="max-height: 52px; max-width: 210px;" alt="Logo"/>
+                        <h4 t-else="" class="mb-0" style="font-weight: 700; color: var(--primary, #9e1b1b);" t-esc="company.name"/>
+                    </div>
+                    <div class="col-7 text-end" style="line-height: 1.3;">
+                        <div style="font-weight: 700; font-size: 10.5px; color: #1f2937;" t-esc="company.name"/>
+                        <div t-if="company.street" t-esc="company.street"/>
+                        <div t-if="company.street2" t-esc="company.street2"/>
+                        <div>
+                            <span t-if="company.zip" t-esc="company.zip"/>
+                            <span t-if="company.city"> <t t-esc="company.city"/></span><t t-if="company.state_id">, <span t-esc="company.state_id.code or company.state_id.name"/></t><t t-if="company.country_id">, <span t-esc="company.country_id.name"/></t>
+                        </div>
+                        <div t-if="company.vat"><strong>RFC:</strong> <span t-esc="company.vat"/></div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Pie de pagina corporativo -->
+            <div class="footer" style="font-size: 8px; color: #6c757d; border-top: 1px solid #dee2e6; padding-top: 4px;">
+                <div class="row">
+                    <div class="col-6">
+                        <span t-esc="company.name"/> &#183; Control de Asistencia
+                    </div>
+                    <div class="col-6 text-end">
+                        P&#225;gina <span class="page"/> de <span class="topage"/>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Una hoja semanal por empleado sin pagina extra al final -->
+            <div class="article o_report_layout_standard" style="font-size: 9.5px; color: #212529;">
+                <t t-foreach="sheets" t-as="sheet">
+                    <div class="page" t-att-style="'page-break-after: always;' if not sheet_last else ''">
+                        <div class="row mb-2 align-items-center">
+                            <div class="col-7">
+                                <h3 class="mb-1" style="font-weight: 700; color: var(--primary, #9e1b1b); letter-spacing: 0.3px; font-size: 16px;">
+                                    RESUMEN SEMANAL DE ASISTENCIA
+                                </h3>
+                                <div class="text-muted" style="font-size: 9.5px;">
+                                    Control Biom&#233;trico Hikvision &#183; <span t-esc="sheet['company'].name"/>
+                                </div>
+                            </div>
+                            <div class="col-5">
+                                <div style="background-color: #f8f9fa; border: 1px solid #dee2e6; border-radius: 4px; padding: 6px 10px; font-size: 9px; line-height: 1.45;">
+                                    <div class="d-flex justify-content-between">
+                                        <span class="text-muted"><strong>Semana:</strong></span>
+                                        <span><t t-esc="sheet['date_from_str']"/> al <t t-esc="sheet['date_to_str']"/></span>
+                                    </div>
+                                    <div class="d-flex justify-content-between">
+                                        <span class="text-muted"><strong>D&#237;as laborados:</strong></span>
+                                        <span><t t-esc="sheet['days_worked']"/> d&#237;as</span>
+                                    </div>
+                                    <div class="d-flex justify-content-between">
+                                        <span class="text-muted"><strong>Emisi&#243;n:</strong></span>
+                                        <span t-esc="generated_at"/>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Datos del empleado -->
+                        <table style="width: 100%; border-collapse: collapse; margin-bottom: 10px; background-color: #f8f9fa; border: 1px solid #dee2e6; font-size: 9px;">
+                            <tr>
+                                <td style="padding: 5px 8px; width: 38%; border-right: 1px solid #dee2e6;">
+                                    <span class="text-muted" style="font-size: 8px; text-transform: uppercase;">Empleado</span><br/>
+                                    <strong style="font-size: 10.5px; color: #212529;" t-esc="sheet['employee'].name"/>
+                                </td>
+                                <td style="padding: 5px 8px; width: 14%; border-right: 1px solid #dee2e6;">
+                                    <span class="text-muted" style="font-size: 8px; text-transform: uppercase;">ID Biom&#233;trico</span><br/>
+                                    <strong t-esc="sheet['emp_code']"/>
+                                </td>
+                                <td style="padding: 5px 8px; width: 24%; border-right: 1px solid #dee2e6;">
+                                    <span class="text-muted" style="font-size: 8px; text-transform: uppercase;">Departamento</span><br/>
+                                    <strong t-esc="sheet['department']"/>
+                                </td>
+                                <td style="padding: 5px 8px; width: 24%;">
+                                    <span class="text-muted" style="font-size: 8px; text-transform: uppercase;">Horario Asignado</span><br/>
+                                    <strong t-esc="sheet['schedule']"/>
+                                </td>
+                            </tr>
+                        </table>
+
+                        <!-- Tabla semanal unicamente con datos reales de Odoo -->
+                        <table class="table table-sm o_main_table" style="width: 100%; font-size: 8.8px; border-collapse: collapse;">
+                            <thead>
+                                <tr style="background-color: var(--primary, #9e1b1b); color: #ffffff;">
+                                    <th style="padding: 6px 5px; width: 9%;">Fecha</th>
+                                    <th style="padding: 6px 5px; width: 10%;">D&#237;a</th>
+                                    <th class="text-center" style="padding: 6px 5px; width: 7%;">Entrada</th>
+                                    <th class="text-center" style="padding: 6px 5px; width: 11%;">Almuerzo</th>
+                                    <th class="text-center" style="padding: 6px 5px; width: 11%;">Comida</th>
+                                    <th class="text-center" style="padding: 6px 5px; width: 8%;">Salida</th>
+                                    <th class="text-end" style="padding: 6px 5px; width: 8%;">Descanso</th>
+                                    <th class="text-end" style="padding: 6px 5px; width: 8%;">Trabajado</th>
+                                    <th style="padding: 6px 5px; width: 28%;">Observaciones</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <t t-foreach="sheet['rows']" t-as="row">
+                                    <tr t-att-style="'background-color: #f8f9fa; color: #6c757d;' if not row['has_record'] else ('background-color: #f8f9fa;' if row_index % 2 == 1 else '')">
+                                        <td style="padding: 5px; white-space: nowrap;" t-esc="row['date_str']"/>
+                                        <td style="padding: 5px; font-weight: 600;" t-esc="row['day_name']"/>
+                                        <td class="text-center" style="padding: 5px; white-space: nowrap;" t-esc="row['check_in']"/>
+                                        <td class="text-center" style="padding: 5px; white-space: nowrap;">
+                                            <t t-if="row['has_alm']">
+                                                <span t-esc="row['alm_out']"/> - <span t-esc="row['alm_in']"/>
+                                            </t>
+                                            <span t-else="" class="text-muted">-</span>
+                                        </td>
+                                        <td class="text-center" style="padding: 5px; white-space: nowrap;">
+                                            <t t-if="row['has_com']">
+                                                <span t-esc="row['com_out']"/> - <span t-esc="row['com_in']"/>
+                                            </t>
+                                            <span t-else="" class="text-muted">-</span>
+                                        </td>
+                                        <td class="text-center" style="padding: 5px; white-space: nowrap;">
+                                            <span t-if="row['check_out']" t-esc="row['check_out']"/>
+                                            <span t-elif="row['is_open']" class="badge text-bg-warning" style="font-size: 7.8px;">En turno</span>
+                                            <span t-else="">-</span>
+                                        </td>
+                                        <td class="text-end" style="padding: 5px; white-space: nowrap;" t-esc="row['break_str']"/>
+                                        <td class="text-end" style="padding: 5px; white-space: nowrap; font-weight: 600;" t-esc="row['worked_str']"/>
+                                        <td style="padding: 5px; font-size: 8.3px;">
+                                            <span t-if="row['obs_type'] == 'incident'" style="color: #842029;" t-esc="row['obs_text']"/>
+                                            <span t-elif="row['obs_type'] == 'ok'" style="color: #198754;" t-esc="row['obs_text']"/>
+                                            <span t-else="" class="text-muted" t-esc="row['obs_text']"/>
+                                        </td>
+                                    </tr>
+                                </t>
+                            </tbody>
+                            <tfoot>
+                                <tr style="border-top: 2px solid var(--primary, #9e1b1b); background-color: #f3f4f6; font-weight: 700;">
+                                    <td colspan="6" class="text-end" style="padding: 6px 5px;">
+                                        TOTALES DE LA SEMANA (<span t-esc="sheet['days_worked']"/> d&#237;as laborados &#183; <span t-esc="sheet['incident_count']"/> con observaci&#243;n):
+                                    </td>
+                                    <td class="text-end" style="padding: 6px 5px;" t-esc="sheet['total_break_str']"/>
+                                    <td class="text-end" style="padding: 6px 5px;" t-esc="sheet['total_worked_str']"/>
+                                    <td style="padding: 6px 5px;"></td>
+                                </tr>
+                            </tfoot>
+                        </table>
+
+                        <!-- Apartado de Firma con linea institucional HERSAN -->
+                        <div class="row mt-4 pt-2" style="font-size: 9px;">
+                            <div class="col-6"></div>
+                            <div class="col-6 text-center">
+                                <div style="border: 1px solid #dee2e6; background-color: #f8f9fa; border-radius: 4px; padding: 8px 16px;">
+                                    <div style="font-weight: 700; color: var(--primary, #9e1b1b); font-size: 8.5px; text-transform: uppercase; letter-spacing: 0.4px;">
+                                        Firma de Conformidad
+                                    </div>
+                                    <div style="height: 36px;"></div>
+                                    <div style="border-top: 1px solid #495057; width: 80%; margin: 0 auto 4px auto;"></div>
+                                    <div style="font-weight: 700; color: #212529; font-size: 9.5px;" t-esc="sheet['employee'].name"/>
+                                    <div class="text-muted" style="font-size: 8px;">ID Biom&#233;trico: <span t-esc="sheet['emp_code']"/></div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </t>
+            </div>
+        </t>
+    </template>
 
     <record id="view_hikvision_weekly_attendance_wizard_form" model="ir.ui.view">
         <field name="name">hikvision.weekly.attendance.wizard.form</field>
         <field name="model">hikvision.weekly.attendance.wizard</field>
         <field name="arch" type="xml">
-            <form string="Resumen Semanal de Asistencia por Empleado">
+            <form string="Resumen Semanal de Asistencias por Empleado">
                 <group>
-                    <group string="Período Semanal (Lunes a Domingo)">
+                    <group>
                         <field name="reference_date"/>
                         <field name="date_from" readonly="1"/>
                         <field name="date_to" readonly="1"/>
                     </group>
-                    <group string="Filtro de Personal">
+                    <group>
                         <field name="department_id"/>
-                        <field name="employee_ids" widget="many2many_tags" placeholder="Todos los empleados activos..."/>
+                        <field name="employee_ids" widget="many2many_tags" options="{'no_create': True}"/>
                     </group>
                 </group>
                 <footer>
