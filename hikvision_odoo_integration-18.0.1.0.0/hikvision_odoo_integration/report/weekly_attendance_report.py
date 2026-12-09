@@ -2,6 +2,8 @@
 from datetime import datetime, time, timedelta
 import pytz
 from odoo import api, fields, models
+from odoo.osv import expression
+from odoo.tools.safe_eval import safe_eval
 
 SPANISH_DAYS = [
     "Lunes", "Martes", "Mi\u00e9rcoles", "Jueves", "Viernes", "S\u00e1bado", "Domingo"
@@ -68,13 +70,43 @@ class ReportWeeklyEmployeeAttendance(models.AbstractModel):
                 return str(getattr(emp, fname))
         return str(emp.id)
 
+    def _get_gestion_domain(self, company):
+        action = self.env.ref("hr_attendance.hr_attendance_action", raise_if_not_found=False)
+        if action and action.domain:
+            try:
+                eval_ctx = {
+                    "uid": self.env.uid,
+                    "user": self.env.user,
+                    "company_id": company.id,
+                    "company_ids": self.env.companies.ids,
+                    "context_today": fields.Date.context_today,
+                }
+                act_domain = safe_eval(action.domain, eval_ctx)
+                if isinstance(act_domain, list):
+                    return act_domain
+            except Exception:
+                return []
+        return []
+
+    def _att_priority(self, att):
+        has_breaks = int(bool(
+            getattr(att, "almuerzo_out", False)
+            or getattr(att, "almuerzo_in", False)
+            or getattr(att, "comida_out", False)
+            or getattr(att, "comida_in", False)
+        ))
+        is_open = int(not bool(att.check_out))
+        worked = att.worked_hours or 0.0
+        return (has_breaks, is_open, worked)
+
     @api.model
     def _get_report_values(self, docids, data=None):
         data = data or {}
-        Attendance = self.env["hr.attendance"].sudo()
-        Employee = self.env["hr.employee"].sudo()
+        Attendance = self.env["hr.attendance"]
+        Employee = self.env["hr.employee"]
         company = self.env.company
         default_tz_name = company.partner_id.tz or self.env.user.tz or "America/Mexico_City"
+        gestion_domain = self._get_gestion_domain(company)
         sheets = []
 
         if data.get("date_from") and data.get("date_to"):
@@ -88,7 +120,7 @@ class ReportWeeklyEmployeeAttendance(models.AbstractModel):
             employees = Employee.search(emp_domain, order="department_id, name")
             for emp in employees:
                 sheets.append(
-                    self._build_sheet(emp, date_from, date_to, company, default_tz_name, Attendance)
+                    self._build_sheet(emp, date_from, date_to, company, default_tz_name, Attendance, gestion_domain)
                 )
         else:
             atts = Attendance.browse(docids).filtered(lambda a: a.employee_id and a.check_in)
@@ -102,7 +134,7 @@ class ReportWeeklyEmployeeAttendance(models.AbstractModel):
                 emp = Employee.browse(emp_id)
                 sheets.append(
                     self._build_sheet(
-                        emp, monday, monday + timedelta(days=6), emp.company_id or company, default_tz_name, Attendance
+                        emp, monday, monday + timedelta(days=6), emp.company_id or company, default_tz_name, Attendance, gestion_domain
                     )
                 )
 
@@ -116,16 +148,20 @@ class ReportWeeklyEmployeeAttendance(models.AbstractModel):
             ).strftime("%d/%m/%Y %H:%M"),
         }
 
-    def _build_sheet(self, emp, date_from, date_to, company, default_tz_name, Attendance):
+    def _build_sheet(self, emp, date_from, date_to, company, default_tz_name, Attendance, gestion_domain):
         tz = pytz.timezone(emp.tz or default_tz_name)
         start_utc = tz.localize(datetime.combine(date_from, time.min)).astimezone(pytz.UTC).replace(tzinfo=None)
         end_utc = tz.localize(datetime.combine(date_to + timedelta(days=1), time.min)).astimezone(pytz.UTC).replace(tzinfo=None)
 
-        week_atts = Attendance.search([
-            ("employee_id", "=", emp.id),
-            ("check_in", ">=", start_utc),
-            ("check_in", "<", end_utc),
-        ], order="check_in asc")
+        search_domain = expression.AND([
+            gestion_domain,
+            [
+                ("employee_id", "=", emp.id),
+                ("check_in", ">=", start_utc),
+                ("check_in", "<", end_utc),
+            ],
+        ])
+        week_atts = Attendance.search(search_domain, order="check_in asc")
 
         atts_by_day = {}
         for att in week_atts:
@@ -170,50 +206,70 @@ class ReportWeeklyEmployeeAttendance(models.AbstractModel):
                 continue
 
             days_worked += 1
-            for att in day_atts:
-                loc_in = self._to_local(att.check_in, tz)
-                loc_out = self._to_local(att.check_out, tz) if att.check_out else None
+            # Seleccionar el registro principal del dia y convertir los demas en observaciones
+            att = max(day_atts, key=self._att_priority)
+            extra_atts = [a for a in day_atts if a.id != att.id]
 
-                alm_out = self._to_local(getattr(att, "almuerzo_out", False), tz)
-                alm_in = self._to_local(getattr(att, "almuerzo_in", False), tz)
-                com_out = self._to_local(getattr(att, "comida_out", False), tz)
-                com_in = self._to_local(getattr(att, "comida_in", False), tz)
+            loc_in = self._to_local(att.check_in, tz)
+            loc_out = self._to_local(att.check_out, tz) if att.check_out else None
 
-                alm_mins = int(round((alm_in - alm_out).total_seconds() / 60.0)) if (alm_out and alm_in and alm_in > alm_out) else 0
-                com_mins = int(round((com_in - com_out).total_seconds() / 60.0)) if (com_out and com_in and com_in > com_out) else 0
-                break_mins = alm_mins + com_mins
-                work_mins = int(round((att.worked_hours or 0.0) * 60.0))
+            alm_out = self._to_local(getattr(att, "almuerzo_out", False), tz)
+            alm_in = self._to_local(getattr(att, "almuerzo_in", False), tz)
+            com_out = self._to_local(getattr(att, "comida_out", False), tz)
+            com_in = self._to_local(getattr(att, "comida_in", False), tz)
 
-                total_break_mins += break_mins
-                total_worked_mins += work_mins
+            alm_mins = int(round((alm_in - alm_out).total_seconds() / 60.0)) if (alm_out and alm_in and alm_in > alm_out) else 0
+            com_mins = int(round((com_in - com_out).total_seconds() / 60.0)) if (com_out and com_in and com_in > com_out) else 0
+            break_mins = alm_mins + com_mins
+            work_mins = int(round((att.worked_hours or 0.0) * 60.0))
 
-                raw_obs = (getattr(att, "observaciones", "") or "").strip()
-                if raw_obs:
-                    obs_text = raw_obs
-                    obs_type = "incident"
-                    incident_count += 1
+            total_break_mins += break_mins
+            total_worked_mins += work_mins
+
+            obs_parts = []
+            raw_obs = (getattr(att, "observaciones", "") or "").strip()
+            if raw_obs:
+                obs_parts.append(raw_obs)
+
+            for err in extra_atts:
+                e_in = self._to_local(err.check_in, tz)
+                e_out = self._to_local(err.check_out, tz) if err.check_out else None
+                span_str = "%s - %s" % (
+                    e_in.strftime("%H:%M"),
+                    e_out.strftime("%H:%M") if e_out else "En turno",
+                )
+                err_obs = (getattr(err, "observaciones", "") or "").strip()
+                if err_obs:
+                    obs_parts.append("Registro err\u00f3neo (%s): %s" % (span_str, err_obs))
                 else:
-                    obs_text = "Sin incidencias"
-                    obs_type = "ok"
+                    obs_parts.append("Registro err\u00f3neo (%s)" % span_str)
 
-                rows.append({
-                    "date_str": cur_date.strftime("%d/%m/%Y"),
-                    "day_name": day_name,
-                    "has_record": True,
-                    "check_in": loc_in.strftime("%H:%M"),
-                    "alm_out": alm_out.strftime("%H:%M") if alm_out else "--:--",
-                    "alm_in": alm_in.strftime("%H:%M") if alm_in else "--:--",
-                    "has_alm": bool(alm_out or alm_in),
-                    "com_out": com_out.strftime("%H:%M") if com_out else "--:--",
-                    "com_in": com_in.strftime("%H:%M") if com_in else "--:--",
-                    "has_com": bool(com_out or com_in),
-                    "check_out": loc_out.strftime("%H:%M") if loc_out else False,
-                    "is_open": not bool(loc_out),
-                    "break_str": _fmt_mins(break_mins),
-                    "worked_str": _fmt_mins(work_mins),
-                    "obs_text": obs_text,
-                    "obs_type": obs_type,
-                })
+            if obs_parts:
+                obs_text = " | ".join(obs_parts)
+                obs_type = "incident"
+                incident_count += 1
+            else:
+                obs_text = "Sin incidencias"
+                obs_type = "ok"
+
+            rows.append({
+                "date_str": cur_date.strftime("%d/%m/%Y"),
+                "day_name": day_name,
+                "has_record": True,
+                "check_in": loc_in.strftime("%H:%M"),
+                "alm_out": alm_out.strftime("%H:%M") if alm_out else "--:--",
+                "alm_in": alm_in.strftime("%H:%M") if alm_in else "--:--",
+                "has_alm": bool(alm_out or alm_in),
+                "com_out": com_out.strftime("%H:%M") if com_out else "--:--",
+                "com_in": com_in.strftime("%H:%M") if com_in else "--:--",
+                "has_com": bool(com_out or com_in),
+                "check_out": loc_out.strftime("%H:%M") if loc_out else False,
+                "is_open": not bool(loc_out),
+                "break_str": _fmt_mins(break_mins),
+                "worked_str": _fmt_mins(work_mins),
+                "obs_text": obs_text,
+                "obs_type": obs_type,
+            })
 
         return {
             "employee": emp,
