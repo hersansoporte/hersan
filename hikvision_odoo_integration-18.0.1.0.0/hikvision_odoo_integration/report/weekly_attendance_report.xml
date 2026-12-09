@@ -101,47 +101,49 @@
                             </tr>
                         </table>
 
-                        <!-- Tabla semanal: una fila por dia -->
-                        <table class="table table-sm o_main_table" style="width: 100%; font-size: 8.8px; border-collapse: collapse;">
+                        <!-- Tabla semanal Lunes a Viernes con columna Horas Totales -->
+                        <table class="table table-sm o_main_table" style="width: 100%; font-size: 8.6px; border-collapse: collapse;">
                             <thead>
                                 <tr style="background-color: var(--primary, #9e1b1b); color: #ffffff;">
-                                    <th style="padding: 6px 5px; width: 9%;">Fecha</th>
-                                    <th style="padding: 6px 5px; width: 10%;">D&#237;a</th>
-                                    <th class="text-center" style="padding: 6px 5px; width: 7%;">Entrada</th>
-                                    <th class="text-center" style="padding: 6px 5px; width: 11%;">Almuerzo</th>
-                                    <th class="text-center" style="padding: 6px 5px; width: 11%;">Comida</th>
-                                    <th class="text-center" style="padding: 6px 5px; width: 8%;">Salida</th>
-                                    <th class="text-end" style="padding: 6px 5px; width: 8%;">Descanso</th>
-                                    <th class="text-end" style="padding: 6px 5px; width: 8%;">Trabajado</th>
-                                    <th style="padding: 6px 5px; width: 28%;">Observaciones</th>
+                                    <th style="padding: 6px 4px; width: 8.5%;">Fecha</th>
+                                    <th style="padding: 6px 4px; width: 8.5%;">D&#237;a</th>
+                                    <th class="text-center" style="padding: 6px 4px; width: 6.5%;">Entrada</th>
+                                    <th class="text-center" style="padding: 6px 4px; width: 10.5%;">Almuerzo</th>
+                                    <th class="text-center" style="padding: 6px 4px; width: 10.5%;">Comida</th>
+                                    <th class="text-center" style="padding: 6px 4px; width: 7.5%;">Salida</th>
+                                    <th class="text-end" style="padding: 6px 4px; width: 7%;">Descanso</th>
+                                    <th class="text-end" style="padding: 6px 4px; width: 7.5%;">Trabajado</th>
+                                    <th class="text-end" style="padding: 6px 4px; width: 8.5%;">Horas Totales</th>
+                                    <th style="padding: 6px 4px; width: 25%;">Observaciones</th>
                                 </tr>
                             </thead>
                             <tbody>
                                 <t t-foreach="sheet['rows']" t-as="row">
                                     <tr t-att-style="'background-color: #f8f9fa; color: #6c757d;' if not row['has_record'] else ('background-color: #f8f9fa;' if row_index % 2 == 1 else '')">
-                                        <td style="padding: 5px; white-space: nowrap;" t-esc="row['date_str']"/>
-                                        <td style="padding: 5px; font-weight: 600;" t-esc="row['day_name']"/>
-                                        <td class="text-center" style="padding: 5px; white-space: nowrap;" t-esc="row['check_in']"/>
-                                        <td class="text-center" style="padding: 5px; white-space: nowrap;">
+                                        <td style="padding: 5px 4px; white-space: nowrap;" t-esc="row['date_str']"/>
+                                        <td style="padding: 5px 4px; font-weight: 600;" t-esc="row['day_name']"/>
+                                        <td class="text-center" style="padding: 5px 4px; white-space: nowrap;" t-esc="row['check_in']"/>
+                                        <td class="text-center" style="padding: 5px 4px; white-space: nowrap;">
                                             <t t-if="row['has_alm']">
                                                 <span t-esc="row['alm_out']"/> - <span t-esc="row['alm_in']"/>
                                             </t>
                                             <span t-else="" class="text-muted">-</span>
                                         </td>
-                                        <td class="text-center" style="padding: 5px; white-space: nowrap;">
+                                        <td class="text-center" style="padding: 5px 4px; white-space: nowrap;">
                                             <t t-if="row['has_com']">
                                                 <span t-esc="row['com_out']"/> - <span t-esc="row['com_in']"/>
                                             </t>
                                             <span t-else="" class="text-muted">-</span>
                                         </td>
-                                        <td class="text-center" style="padding: 5px; white-space: nowrap;">
+                                        <td class="text-center" style="padding: 5px 4px; white-space: nowrap;">
                                             <span t-if="row['check_out']" t-esc="row['check_out']"/>
-                                            <span t-elif="row['is_open']" class="badge text-bg-warning" style="font-size: 7.8px;">En turno</span>
+                                            <span t-elif="row['is_open']" class="badge text-bg-warning" style="font-size: 7.6px;">En turno</span>
                                             <span t-else="">-</span>
                                         </td>
-                                        <td class="text-end" style="padding: 5px; white-space: nowrap;" t-esc="row['break_str']"/>
-                                        <td class="text-end" style="padding: 5px; white-space: nowrap; font-weight: 600;" t-esc="row['worked_str']"/>
-                                        <td style="padding: 5px; font-size: 8.3px;">
+                                        <td class="text-end" style="padding: 5px 4px; white-space: nowrap;" t-esc="row['break_str']"/>
+                                        <td class="text-end" style="padding: 5px 4px; white-space: nowrap; font-weight: 600;" t-esc="row['worked_str']"/>
+                                        <td class="text-end" style="padding: 5px 4px; white-space: nowrap; font-weight: 700;" t-esc="row['total_str']"/>
+                                        <td style="padding: 5px 4px; font-size: 8.2px;">
                                             <span t-if="row['obs_type'] == 'incident'" style="color: #842029;" t-esc="row['obs_text']"/>
                                             <span t-elif="row['obs_type'] == 'ok'" style="color: #198754;" t-esc="row['obs_text']"/>
                                             <span t-else="" class="text-muted" t-esc="row['obs_text']"/>
@@ -151,12 +153,13 @@
                             </tbody>
                             <tfoot>
                                 <tr style="border-top: 2px solid var(--primary, #9e1b1b); background-color: #f3f4f6; font-weight: 700;">
-                                    <td colspan="6" class="text-end" style="padding: 6px 5px;">
+                                    <td colspan="6" class="text-end" style="padding: 6px 4px;">
                                         TOTALES DE LA SEMANA (<span t-esc="sheet['days_worked']"/> d&#237;as laborados &#183; <span t-esc="sheet['incident_count']"/> con observaci&#243;n):
                                     </td>
-                                    <td class="text-end" style="padding: 6px 5px;" t-esc="sheet['total_break_str']"/>
-                                    <td class="text-end" style="padding: 6px 5px;" t-esc="sheet['total_worked_str']"/>
-                                    <td style="padding: 6px 5px;"></td>
+                                    <td class="text-end" style="padding: 6px 4px;" t-esc="sheet['total_break_str']"/>
+                                    <td class="text-end" style="padding: 6px 4px;" t-esc="sheet['total_worked_str']"/>
+                                    <td class="text-end" style="padding: 6px 4px;" t-esc="sheet['total_gross_str']"/>
+                                    <td style="padding: 6px 4px;"></td>
                                 </tr>
                             </tfoot>
                         </table>

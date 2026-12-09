@@ -23,10 +23,10 @@ class HikvisionWeeklyAttendanceWizard(models.TransientModel):
         string="Fecha dentro de la semana",
         required=True,
         default=fields.Date.context_today,
-        help="Selecciona cualquier d\u00eda de la semana; el reporte abarcar\u00e1 de Lunes a Domingo.",
+        help="Selecciona cualquier d\u00eda de la semana; el reporte abarcar\u00e1 de Lunes a Viernes.",
     )
     date_from = fields.Date(string="Inicio (Lunes)", compute="_compute_week_range")
-    date_to = fields.Date(string="Fin (Domingo)", compute="_compute_week_range")
+    date_to = fields.Date(string="Fin (Viernes)", compute="_compute_week_range")
     department_id = fields.Many2one("hr.department", string="Departamento (Opcional)")
     employee_ids = fields.Many2many(
         "hr.employee",
@@ -40,7 +40,7 @@ class HikvisionWeeklyAttendanceWizard(models.TransientModel):
             ref = rec.reference_date or fields.Date.context_today(rec)
             monday = ref - timedelta(days=ref.weekday())
             rec.date_from = monday
-            rec.date_to = monday + timedelta(days=6)
+            rec.date_to = monday + timedelta(days=4)
 
     def action_print_weekly_report(self):
         self.ensure_one()
@@ -134,7 +134,7 @@ class ReportWeeklyEmployeeAttendance(models.AbstractModel):
                 emp = Employee.browse(emp_id)
                 sheets.append(
                     self._build_sheet(
-                        emp, monday, monday + timedelta(days=6), emp.company_id or company, default_tz_name, Attendance, gestion_domain
+                        emp, monday, monday + timedelta(days=4), emp.company_id or company, default_tz_name, Attendance, gestion_domain
                     )
                 )
 
@@ -169,7 +169,6 @@ class ReportWeeklyEmployeeAttendance(models.AbstractModel):
             atts_by_day.setdefault(d, []).append(att)
 
         cal = emp.resource_calendar_id
-        working_dows = set(cal.attendance_ids.mapped("dayofweek")) if cal else {"0", "1", "2", "3", "4", "5"}
 
         rows = []
         total_worked_mins = 0
@@ -177,14 +176,13 @@ class ReportWeeklyEmployeeAttendance(models.AbstractModel):
         days_worked = 0
         incident_count = 0
 
-        for offset in range(7):
+        # Solo Lunes a Viernes (5 dias)
+        for offset in range(5):
             cur_date = date_from + timedelta(days=offset)
-            dow_str = str(cur_date.weekday())
             day_name = SPANISH_DAYS[cur_date.weekday()]
             day_atts = atts_by_day.get(cur_date, [])
 
             if not day_atts:
-                is_rest = dow_str not in working_dows
                 rows.append({
                     "date_str": cur_date.strftime("%d/%m/%Y"),
                     "day_name": day_name,
@@ -200,13 +198,13 @@ class ReportWeeklyEmployeeAttendance(models.AbstractModel):
                     "is_open": False,
                     "break_str": "00:00",
                     "worked_str": "00:00",
-                    "obs_text": "D\u00eda de descanso" if is_rest else "Sin registro de asistencia",
-                    "obs_type": "rest" if is_rest else "empty",
+                    "total_str": "00:00",
+                    "obs_text": "Sin registro de asistencia",
+                    "obs_type": "empty",
                 })
                 continue
 
             days_worked += 1
-            # Seleccionar el registro principal del dia y convertir los demas en observaciones
             att = max(day_atts, key=self._att_priority)
             extra_atts = [a for a in day_atts if a.id != att.id]
 
@@ -222,6 +220,7 @@ class ReportWeeklyEmployeeAttendance(models.AbstractModel):
             com_mins = int(round((com_in - com_out).total_seconds() / 60.0)) if (com_out and com_in and com_in > com_out) else 0
             break_mins = alm_mins + com_mins
             work_mins = int(round((att.worked_hours or 0.0) * 60.0))
+            gross_mins = break_mins + work_mins
 
             total_break_mins += break_mins
             total_worked_mins += work_mins
@@ -267,6 +266,7 @@ class ReportWeeklyEmployeeAttendance(models.AbstractModel):
                 "is_open": not bool(loc_out),
                 "break_str": _fmt_mins(break_mins),
                 "worked_str": _fmt_mins(work_mins),
+                "total_str": _fmt_mins(gross_mins),
                 "obs_text": obs_text,
                 "obs_type": obs_type,
             })
@@ -285,4 +285,5 @@ class ReportWeeklyEmployeeAttendance(models.AbstractModel):
             "incident_count": incident_count,
             "total_break_str": _fmt_mins(total_break_mins),
             "total_worked_str": _fmt_mins(total_worked_mins),
+            "total_gross_str": _fmt_mins(total_break_mins + total_worked_mins),
         }
