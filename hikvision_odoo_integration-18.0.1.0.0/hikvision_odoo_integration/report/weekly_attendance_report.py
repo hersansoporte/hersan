@@ -221,6 +221,7 @@ class ReportWeeklyEmployeeAttendance(models.AbstractModel):
             "emp_code": self._get_emp_code(emp),
             "department": emp.department_id.name or "Sin departamento",
             "schedule": cal.name if cal else "Est\u00e1ndar",
+            "week_number": date_from.isocalendar()[1],
             "date_from_str": date_from.strftime("%d/%m/%Y"),
             "date_to_str": date_to.strftime("%d/%m/%Y"),
             "rows": rows,
