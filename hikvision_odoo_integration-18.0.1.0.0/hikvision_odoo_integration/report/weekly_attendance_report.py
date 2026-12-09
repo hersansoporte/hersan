@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 from datetime import datetime, time, timedelta
+import re
 import pytz
 from odoo import api, fields, models
 from odoo.osv import expression
@@ -13,6 +14,20 @@ SPANISH_DAYS = [
 def _fmt_mins(total_mins):
     mins = max(0, int(round(total_mins or 0)))
     return "%02d:%02d" % (mins // 60, mins % 60)
+
+
+def _format_extra_punch(e_in_str, e_out_str, raw_err_obs):
+    detail = (raw_err_obs or "").strip()
+    detail = re.sub(r"Sali[\u00f3o] temprano \([^)]+\)", "", detail, flags=re.IGNORECASE)
+    detail = re.sub(r"\(ajustado a Entrada\)", "", detail, flags=re.IGNORECASE)
+    detail = re.sub(r"\s+", " ", detail).strip(" :-|")
+
+    if e_in_str == e_out_str:
+        prefix = "Doble checada en reloj (%s)" % e_in_str
+    else:
+        prefix = "Checada adicional en reloj (%s - %s)" % (e_in_str, e_out_str)
+
+    return "%s: %s" % (prefix, detail) if detail else prefix
 
 
 class HikvisionWeeklyAttendanceWizard(models.TransientModel):
@@ -176,7 +191,6 @@ class ReportWeeklyEmployeeAttendance(models.AbstractModel):
         days_worked = 0
         incident_count = 0
 
-        # Solo Lunes a Viernes (5 dias)
         for offset in range(5):
             cur_date = date_from + timedelta(days=offset)
             day_name = SPANISH_DAYS[cur_date.weekday()]
@@ -231,17 +245,11 @@ class ReportWeeklyEmployeeAttendance(models.AbstractModel):
                 obs_parts.append(raw_obs)
 
             for err in extra_atts:
-                e_in = self._to_local(err.check_in, tz)
-                e_out = self._to_local(err.check_out, tz) if err.check_out else None
-                span_str = "%s - %s" % (
-                    e_in.strftime("%H:%M"),
-                    e_out.strftime("%H:%M") if e_out else "En turno",
+                e_in = self._to_local(err.check_in, tz).strftime("%H:%M")
+                e_out = self._to_local(err.check_out, tz).strftime("%H:%M") if err.check_out else "En turno"
+                obs_parts.append(
+                    _format_extra_punch(e_in, e_out, getattr(err, "observaciones", ""))
                 )
-                err_obs = (getattr(err, "observaciones", "") or "").strip()
-                if err_obs:
-                    obs_parts.append("Registro err\u00f3neo (%s): %s" % (span_str, err_obs))
-                else:
-                    obs_parts.append("Registro err\u00f3neo (%s)" % span_str)
 
             if obs_parts:
                 obs_text = " | ".join(obs_parts)
