@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <odoo>
-    <!-- Formato Carta Horizontal con margenes laterales simetricos -->
+    <!-- Formato Carta Horizontal con DPI estandar de Odoo (90) y margenes simetricos -->
     <record id="paperformat_weekly_attendance_letter_landscape" model="report.paperformat">
         <field name="name">Carta Horizontal - Resumen Semanal Asistencia</field>
         <field name="default" eval="False"/>
@@ -8,13 +8,13 @@
         <field name="page_height">0</field>
         <field name="page_width">0</field>
         <field name="orientation">Landscape</field>
-        <field name="margin_top">21</field>
+        <field name="margin_top">23</field>
         <field name="margin_bottom">12</field>
-        <field name="margin_left">10</field>
-        <field name="margin_right">10</field>
+        <field name="margin_left">12</field>
+        <field name="margin_right">12</field>
         <field name="header_line" eval="False"/>
-        <field name="header_spacing">16</field>
-        <field name="dpi">96</field>
+        <field name="header_spacing">18</field>
+        <field name="dpi">90</field>
     </record>
 
     <record id="action_report_weekly_employee_attendance" model="ir.actions.report">
@@ -34,149 +34,156 @@
             <meta charset="utf-8"/>
             <t t-set="company" t-value="company or env.company"/>
 
-            <!-- Anula restricciones de .container de Odoo para centrar al 100% del ancho imprimible -->
-            <style type="text/css">
-                html, body, #wrapwrap, .container, .container-fluid, main, .article, .page {
-                    width: 100% !important;
-                    max-width: 100% !important;
-                    margin-left: 0 !important;
-                    margin-right: 0 !important;
-                    padding-left: 0 !important;
-                    padding-right: 0 !important;
-                    box-sizing: border-box !important;
-                }
-            </style>
-
-            <!-- Encabezado limpio con una sola linea inferior -->
-            <div class="header" style="width: 100%; font-family: Arial, Helvetica, sans-serif; font-size: 9.5px; color: #000000; border-bottom: 1.5px solid #000000; padding-bottom: 4px;">
-                <table style="width: 100%; border-collapse: collapse;">
-                    <tr>
-                        <td style="width: 45%; vertical-align: middle; text-align: left;">
-                            <img t-if="company.logo" t-att-src="image_data_uri(company.logo)" style="max-height: 48px; max-width: 210px;" alt="Logo"/>
-                            <span t-else="" style="font-size: 16px; font-weight: 700; color: #000000;" t-esc="company.name"/>
-                        </td>
-                        <td style="width: 55%; vertical-align: middle; text-align: right; line-height: 1.32; color: #000000;">
-                            <div style="font-weight: 700; font-size: 10.5px;" t-esc="company.name"/>
-                            <div t-if="company.street" t-esc="company.street"/>
-                            <div t-if="company.street2" t-esc="company.street2"/>
-                            <div>
-                                <span t-if="company.zip" t-esc="company.zip"/>
-                                <span t-if="company.city"> <t t-esc="company.city"/></span><t t-if="company.state_id">, <span t-esc="company.state_id.code or company.state_id.name"/></t><t t-if="company.country_id">, <span t-esc="company.country_id.name"/></t>
-                            </div>
-                            <div t-if="company.vat"><strong>RFC:</strong> <span t-esc="company.vat"/></div>
-                        </td>
-                    </tr>
-                </table>
+            <!-- Encabezado sin etiquetas table para evitar bordes globales de Odoo -->
+            <div class="header" style="width: 100%; font-family: Arial, Helvetica, sans-serif; font-size: 10px; color: #000000; border-bottom: 1.5px solid #000000; padding-bottom: 5px;">
+                <style type="text/css">
+                    html, body, .container, #wrapwrap, main {
+                        width: 100% !important;
+                        max-width: 100% !important;
+                        margin: 0 !important;
+                        padding: 0 !important;
+                    }
+                </style>
+                <div style="display: table; width: 100%;">
+                    <div style="display: table-cell; width: 45%; vertical-align: middle; text-align: left;">
+                        <img t-if="company.logo" t-att-src="image_data_uri(company.logo)" style="max-height: 52px; max-width: 220px;" alt="Logo"/>
+                        <span t-else="" style="font-size: 17px; font-weight: 700; color: #000000;" t-esc="company.name"/>
+                    </div>
+                    <div style="display: table-cell; width: 55%; vertical-align: middle; text-align: right; line-height: 1.35; color: #000000;">
+                        <div style="font-weight: 700; font-size: 11px;" t-esc="company.name"/>
+                        <div t-if="company.street" t-esc="company.street"/>
+                        <div t-if="company.street2" t-esc="company.street2"/>
+                        <div>
+                            <span t-if="company.zip" t-esc="company.zip"/>
+                            <span t-if="company.city"> <t t-esc="company.city"/></span><t t-if="company.state_id">, <span t-esc="company.state_id.code or company.state_id.name"/></t><t t-if="company.country_id">, <span t-esc="company.country_id.name"/></t>
+                        </div>
+                        <div t-if="company.vat"><strong>RFC:</strong> <span t-esc="company.vat"/></div>
+                    </div>
+                </div>
             </div>
 
-            <!-- Pie de pagina limpio sin linea superior -->
-            <div class="footer" style="width: 100%; font-family: Arial, Helvetica, sans-serif; font-size: 8.5px; color: #333333; padding-top: 2px;">
-                <table style="width: 100%; border-collapse: collapse;">
-                    <tr>
-                        <td style="width: 50%; text-align: left;">
-                            <span t-esc="company.name"/> &#183; Control de Asistencia
-                        </td>
-                        <td style="width: 50%; text-align: right;">
-                            P&#225;gina <span class="page"/> de <span class="topage"/>
-                        </td>
-                    </tr>
-                </table>
+            <!-- Pie de pagina sin bordes ni margenes de Bootstrap -->
+            <div class="footer" style="width: 100%; font-family: Arial, Helvetica, sans-serif; font-size: 9px; color: #333333; padding-top: 3px;">
+                <style type="text/css">
+                    html, body, .container, #wrapwrap, main {
+                        width: 100% !important;
+                        max-width: 100% !important;
+                        margin: 0 !important;
+                        padding: 0 !important;
+                    }
+                </style>
+                <div style="display: table; width: 100%;">
+                    <div style="display: table-cell; width: 50%; text-align: left;">
+                        <span t-esc="company.name"/> &#183; Control de Asistencia
+                    </div>
+                    <div style="display: table-cell; width: 50%; text-align: right;">
+                        P&#225;gina <span class="page"/> de <span class="topage"/>
+                    </div>
+                </div>
             </div>
 
-            <!-- Cuerpo principal centrado y con tipografia ampliada -->
-            <div class="article" style="width: 100%; font-family: Arial, Helvetica, sans-serif; font-size: 10.5px; color: #000000;">
+            <!-- Cuerpo principal centrado al 100% del ancho imprimible -->
+            <div class="article" style="width: 100%; font-family: Arial, Helvetica, sans-serif; font-size: 11.5px; color: #000000;">
+                <style type="text/css">
+                    html, body, #wrapwrap, .container, .container-fluid, main, .article, .page {
+                        width: 100% !important;
+                        max-width: 100% !important;
+                        margin-left: 0 !important;
+                        margin-right: 0 !important;
+                        padding-left: 0 !important;
+                        padding-right: 0 !important;
+                        box-sizing: border-box !important;
+                    }
+                </style>
+
                 <t t-foreach="sheets" t-as="sheet">
                     <div class="page" t-att-style="'width: 100%; page-break-after: always;' if not sheet_last else 'width: 100%;'">
 
-                        <!-- Titulo y datos de semana sin recuadros innecesarios -->
-                        <table style="width: 100%; border-collapse: collapse; margin-bottom: 10px;">
-                            <tr>
-                                <td style="width: 54%; vertical-align: middle; text-align: left;">
-                                    <div style="font-weight: 700; color: #000000; letter-spacing: 0.4px; font-size: 18px;">
-                                        RESUMEN SEMANAL DE ASISTENCIA
-                                    </div>
-                                </td>
-                                <td style="width: 46%; vertical-align: middle; text-align: right; font-size: 10px; line-height: 1.45;">
-                                    <div>
-                                        <strong style="font-size: 11px;">Semana <t t-esc="sheet['week_number']"/></strong>
-                                        <span> &#183; Del <t t-esc="sheet['date_from_str']"/> al <t t-esc="sheet['date_to_str']"/></span>
-                                    </div>
-                                    <div>
-                                        <strong>D&#237;as laborados:</strong>
-                                        <span style="white-space: nowrap;" t-esc="'%s d&#237;as' % sheet['days_worked']"/>
-                                        <span style="margin: 0 6px;">|</span>
-                                        <strong>Emisi&#243;n:</strong>
-                                        <span t-esc="generated_at"/>
-                                    </div>
-                                </td>
-                            </tr>
-                        </table>
+                        <!-- Titulo y periodo semanal usando bloques div (sin bordes) -->
+                        <div style="display: table; width: 100%; margin-bottom: 12px;">
+                            <div style="display: table-cell; width: 52%; vertical-align: middle; text-align: left;">
+                                <div style="font-weight: 700; color: #000000; letter-spacing: 0.4px; font-size: 20px;">
+                                    RESUMEN SEMANAL DE ASISTENCIA
+                                </div>
+                            </div>
+                            <div style="display: table-cell; width: 48%; vertical-align: middle; text-align: right; font-size: 11px; line-height: 1.45;">
+                                <div>
+                                    <strong style="font-size: 12px;">Semana <t t-esc="sheet['week_number']"/></strong>
+                                    <span> &#183; Del <t t-esc="sheet['date_from_str']"/> al <t t-esc="sheet['date_to_str']"/></span>
+                                </div>
+                                <div>
+                                    <strong>D&#237;as laborados:</strong>
+                                    <span style="white-space: nowrap;" t-esc="'%s d&#237;as' % sheet['days_worked']"/>
+                                    <span style="margin: 0 6px;">|</span>
+                                    <strong>Emisi&#243;n:</strong>
+                                    <span t-esc="generated_at"/>
+                                </div>
+                            </div>
+                        </div>
 
-                        <!-- Banda de datos del empleado limpia (sin rejilla de bordes verticales) -->
-                        <table style="width: 100%; border-collapse: collapse; margin-bottom: 12px; background-color: #f3f4f6; border-top: 1.5px solid #000000; border-bottom: 1.5px solid #000000; font-size: 10.5px;">
-                            <tr>
-                                <td style="padding: 7px 8px; width: 38%;">
-                                    <span style="font-size: 8.5px; text-transform: uppercase; color: #333333; font-weight: 700;">Empleado</span><br/>
-                                    <strong style="font-size: 11.5px; color: #000000;" t-esc="sheet['employee'].name"/>
-                                </td>
-                                <td style="padding: 7px 8px; width: 18%;">
-                                    <span style="font-size: 8.5px; text-transform: uppercase; color: #333333; font-weight: 700;">ID Biom&#233;trico</span><br/>
-                                    <strong style="color: #000000;" t-esc="sheet['emp_code']"/>
-                                </td>
-                                <td style="padding: 7px 8px; width: 20%;">
-                                    <span style="font-size: 8.5px; text-transform: uppercase; color: #333333; font-weight: 700;">Departamento</span><br/>
-                                    <strong style="color: #000000;" t-esc="sheet['department']"/>
-                                </td>
-                                <td style="padding: 7px 8px; width: 24%;">
-                                    <span style="font-size: 8.5px; text-transform: uppercase; color: #333333; font-weight: 700;">Horario Asignado</span><br/>
-                                    <strong style="color: #000000;" t-esc="sheet['schedule']"/>
-                                </td>
-                            </tr>
-                        </table>
+                        <!-- Banda de datos del empleado limpia sin bordes verticales internos -->
+                        <div style="display: table; width: 100%; margin-bottom: 14px; background-color: #f3f4f6; border-top: 1.5px solid #000000; border-bottom: 1.5px solid #000000; font-size: 11.5px;">
+                            <div style="display: table-cell; padding: 8px 10px; width: 38%;">
+                                <span style="font-size: 9px; text-transform: uppercase; color: #333333; font-weight: 700;">Empleado</span><br/>
+                                <strong style="font-size: 13px; color: #000000;" t-esc="sheet['employee'].name"/>
+                            </div>
+                            <div style="display: table-cell; padding: 8px 10px; width: 18%;">
+                                <span style="font-size: 9px; text-transform: uppercase; color: #333333; font-weight: 700;">ID Biom&#233;trico</span><br/>
+                                <strong style="color: #000000;" t-esc="sheet['emp_code']"/>
+                            </div>
+                            <div style="display: table-cell; padding: 8px 10px; width: 20%;">
+                                <span style="font-size: 9px; text-transform: uppercase; color: #333333; font-weight: 700;">Departamento</span><br/>
+                                <strong style="color: #000000;" t-esc="sheet['department']"/>
+                            </div>
+                            <div style="display: table-cell; padding: 8px 10px; width: 24%;">
+                                <span style="font-size: 9px; text-transform: uppercase; color: #333333; font-weight: 700;">Horario Asignado</span><br/>
+                                <strong style="color: #000000;" t-esc="sheet['schedule']"/>
+                            </div>
+                        </div>
 
-                        <!-- Tabla principal centrada al 100% con fuente 10.5px y filas amplias -->
-                        <table style="width: 100%; margin: 0 auto; table-layout: fixed; font-size: 10.5px; border-collapse: collapse; border: 1.5px solid #000000;">
+                        <!-- Unica tabla del documento: centrada, letra 11.5px y filas amplias -->
+                        <table style="width: 100%; margin: 0 auto; table-layout: fixed; font-size: 11.5px; border-collapse: collapse; border: 1.5px solid #000000;">
                             <thead>
                                 <tr style="background-color: #e5e7eb; color: #000000; border-bottom: 1.5px solid #000000;">
-                                    <th style="padding: 8px 5px; width: 9.5%; border: 1px solid #6b7280; text-align: left; font-weight: 700;">Fecha</th>
-                                    <th style="padding: 8px 5px; width: 9%; border: 1px solid #6b7280; text-align: left; font-weight: 700;">D&#237;a</th>
-                                    <th style="padding: 8px 4px; width: 7%; border: 1px solid #6b7280; text-align: center; font-weight: 700;">Entrada</th>
-                                    <th style="padding: 8px 4px; width: 10.5%; border: 1px solid #6b7280; text-align: center; font-weight: 700;">Almuerzo</th>
-                                    <th style="padding: 8px 4px; width: 10.5%; border: 1px solid #6b7280; text-align: center; font-weight: 700;">Comida</th>
-                                    <th style="padding: 8px 4px; width: 7%; border: 1px solid #6b7280; text-align: center; font-weight: 700;">Salida</th>
-                                    <th style="padding: 8px 5px; width: 7.5%; border: 1px solid #6b7280; text-align: right; font-weight: 700;">Descanso</th>
-                                    <th style="padding: 8px 5px; width: 8%; border: 1px solid #6b7280; text-align: right; font-weight: 700;">Trabajado</th>
-                                    <th style="padding: 8px 5px; width: 8.5%; border: 1px solid #6b7280; text-align: right; font-weight: 700;">Horas Totales</th>
-                                    <th style="padding: 8px 6px; width: 22.5%; border: 1px solid #6b7280; text-align: left; font-weight: 700;">Observaciones</th>
+                                    <th style="padding: 9px 5px; width: 9.5%; border: 1px solid #4b5563; text-align: left; font-weight: 700;">Fecha</th>
+                                    <th style="padding: 9px 5px; width: 8.5%; border: 1px solid #4b5563; text-align: left; font-weight: 700;">D&#237;a</th>
+                                    <th style="padding: 9px 4px; width: 7%; border: 1px solid #4b5563; text-align: center; font-weight: 700;">Entrada</th>
+                                    <th style="padding: 9px 4px; width: 10.5%; border: 1px solid #4b5563; text-align: center; font-weight: 700;">Almuerzo</th>
+                                    <th style="padding: 9px 4px; width: 10.5%; border: 1px solid #4b5563; text-align: center; font-weight: 700;">Comida</th>
+                                    <th style="padding: 9px 4px; width: 7%; border: 1px solid #4b5563; text-align: center; font-weight: 700;">Salida</th>
+                                    <th style="padding: 9px 5px; width: 7.5%; border: 1px solid #4b5563; text-align: right; font-weight: 700;">Descanso</th>
+                                    <th style="padding: 9px 5px; width: 8%; border: 1px solid #4b5563; text-align: right; font-weight: 700;">Trabajado</th>
+                                    <th style="padding: 9px 5px; width: 9%; border: 1px solid #4b5563; text-align: right; font-weight: 700;">Horas Totales</th>
+                                    <th style="padding: 9px 6px; width: 22.5%; border: 1px solid #4b5563; text-align: left; font-weight: 700;">Observaciones</th>
                                 </tr>
                             </thead>
                             <tbody>
                                 <t t-foreach="sheet['rows']" t-as="row">
                                     <tr style="background-color: #ffffff; color: #000000;">
-                                        <td style="padding: 9px 5px; border: 1px solid #6b7280; white-space: nowrap;" t-esc="row['date_str']"/>
-                                        <td style="padding: 9px 5px; border: 1px solid #6b7280; font-weight: 700;" t-esc="row['day_name']"/>
-                                        <td style="padding: 9px 4px; border: 1px solid #6b7280; text-align: center; white-space: nowrap;" t-esc="row['check_in']"/>
-                                        <td style="padding: 9px 4px; border: 1px solid #6b7280; text-align: center; white-space: nowrap; font-size: 10px;">
+                                        <td style="padding: 10px 5px; border: 1px solid #4b5563; white-space: nowrap;" t-esc="row['date_str']"/>
+                                        <td style="padding: 10px 5px; border: 1px solid #4b5563; font-weight: 700;" t-esc="row['day_name']"/>
+                                        <td style="padding: 10px 4px; border: 1px solid #4b5563; text-align: center; white-space: nowrap;" t-esc="row['check_in']"/>
+                                        <td style="padding: 10px 4px; border: 1px solid #4b5563; text-align: center; white-space: nowrap; font-size: 10.5px;">
                                             <t t-if="row['has_alm']">
                                                 <span t-esc="row['alm_out']"/> - <span t-esc="row['alm_in']"/>
                                             </t>
                                             <span t-else="">-</span>
                                         </td>
-                                        <td style="padding: 9px 4px; border: 1px solid #6b7280; text-align: center; white-space: nowrap; font-size: 10px;">
+                                        <td style="padding: 10px 4px; border: 1px solid #4b5563; text-align: center; white-space: nowrap; font-size: 10.5px;">
                                             <t t-if="row['has_com']">
                                                 <span t-esc="row['com_out']"/> - <span t-esc="row['com_in']"/>
                                             </t>
                                             <span t-else="">-</span>
                                         </td>
-                                        <td style="padding: 9px 4px; border: 1px solid #6b7280; text-align: center; white-space: nowrap;">
+                                        <td style="padding: 10px 4px; border: 1px solid #4b5563; text-align: center; white-space: nowrap;">
                                             <span t-if="row['check_out']" t-esc="row['check_out']"/>
-                                            <span t-elif="row['is_open']" style="display: inline-block; padding: 1px 4px; border: 1px solid #000000; font-weight: 700; font-size: 8.5px;">En turno</span>
+                                            <span t-elif="row['is_open']" style="display: inline-block; padding: 1px 5px; border: 1px solid #000000; font-weight: 700; font-size: 9.5px;">En turno</span>
                                             <span t-else="">-</span>
                                         </td>
-                                        <td style="padding: 9px 5px; border: 1px solid #6b7280; text-align: right; white-space: nowrap;" t-esc="row['break_str']"/>
-                                        <td style="padding: 9px 5px; border: 1px solid #6b7280; text-align: right; white-space: nowrap; font-weight: 600;" t-esc="row['worked_str']"/>
-                                        <td style="padding: 9px 5px; border: 1px solid #6b7280; text-align: right; white-space: nowrap; font-weight: 700;" t-esc="row['total_str']"/>
-                                        <td style="padding: 9px 6px; border: 1px solid #6b7280; font-size: 9.5px; line-height: 1.3; word-wrap: break-word;">
+                                        <td style="padding: 10px 5px; border: 1px solid #4b5563; text-align: right; white-space: nowrap;" t-esc="row['break_str']"/>
+                                        <td style="padding: 10px 5px; border: 1px solid #4b5563; text-align: right; white-space: nowrap; font-weight: 600;" t-esc="row['worked_str']"/>
+                                        <td style="padding: 10px 5px; border: 1px solid #4b5563; text-align: right; white-space: nowrap; font-weight: 700;" t-esc="row['total_str']"/>
+                                        <td style="padding: 10px 6px; border: 1px solid #4b5563; font-size: 10.2px; line-height: 1.3; word-wrap: break-word;">
                                             <span t-if="row['obs_type'] == 'incident'" style="color: #000000; font-weight: 600;" t-esc="row['obs_text']"/>
                                             <span t-elif="row['obs_type'] == 'ok'" style="color: #000000;" t-esc="row['obs_text']"/>
                                             <span t-else="" style="color: #4b5563; font-style: italic;" t-esc="row['obs_text']"/>
@@ -186,31 +193,29 @@
                             </tbody>
                             <tfoot>
                                 <tr style="border-top: 1.5px solid #000000; background-color: #e5e7eb; color: #000000; font-weight: 700;">
-                                    <td colspan="6" style="padding: 8px 6px; border: 1px solid #6b7280; text-align: right;">
+                                    <td colspan="6" style="padding: 9px 6px; border: 1px solid #4b5563; text-align: right;">
                                         TOTALES DE LA SEMANA (<span t-esc="sheet['days_worked']"/> d&#237;as laborados &#183; <span t-esc="sheet['incident_count']"/> con observaci&#243;n):
                                     </td>
-                                    <td style="padding: 8px 5px; border: 1px solid #6b7280; text-align: right; white-space: nowrap;" t-esc="sheet['total_break_str']"/>
-                                    <td style="padding: 8px 5px; border: 1px solid #6b7280; text-align: right; white-space: nowrap;" t-esc="sheet['total_worked_str']"/>
-                                    <td style="padding: 8px 5px; border: 1px solid #6b7280; text-align: right; white-space: nowrap;" t-esc="sheet['total_gross_str']"/>
-                                    <td style="padding: 8px 6px; border: 1px solid #6b7280;"></td>
+                                    <td style="padding: 9px 5px; border: 1px solid #4b5563; text-align: right; white-space: nowrap;" t-esc="sheet['total_break_str']"/>
+                                    <td style="padding: 9px 5px; border: 1px solid #4b5563; text-align: right; white-space: nowrap;" t-esc="sheet['total_worked_str']"/>
+                                    <td style="padding: 9px 5px; border: 1px solid #4b5563; text-align: right; white-space: nowrap;" t-esc="sheet['total_gross_str']"/>
+                                    <td style="padding: 9px 6px; border: 1px solid #4b5563;"></td>
                                 </tr>
                             </tfoot>
                         </table>
 
-                        <!-- Firma limpia sin recuadro alrededor -->
-                        <table style="width: 100%; border-collapse: collapse; margin-top: 26px; font-size: 10px;">
-                            <tr>
-                                <td style="width: 56%;"></td>
-                                <td style="width: 44%; text-align: center;">
-                                    <div style="height: 28px;"></div>
-                                    <div style="border-top: 1.5px solid #000000; width: 85%; margin: 0 auto 5px auto;"></div>
-                                    <div style="font-weight: 700; color: #000000; font-size: 10.5px;" t-esc="sheet['employee'].name"/>
-                                    <div style="font-size: 8.5px; text-transform: uppercase; letter-spacing: 0.4px; color: #333333; margin-top: 2px;">
-                                        Firma de Conformidad
-                                    </div>
-                                </td>
-                            </tr>
-                        </table>
+                        <!-- Firma sin etiquetas table ni recuadro exterior -->
+                        <div style="display: table; width: 100%; margin-top: 28px; font-size: 11px;">
+                            <div style="display: table-cell; width: 56%;"></div>
+                            <div style="display: table-cell; width: 44%; text-align: center;">
+                                <div style="height: 30px;"></div>
+                                <div style="border-top: 1.5px solid #000000; width: 85%; margin: 0 auto 5px auto;"></div>
+                                <div style="font-weight: 700; color: #000000; font-size: 11.5px;" t-esc="sheet['employee'].name"/>
+                                <div style="font-size: 9px; text-transform: uppercase; letter-spacing: 0.4px; color: #333333; margin-top: 2px;">
+                                    Firma de Conformidad
+                                </div>
+                            </div>
+                        </div>
                     </div>
                 </t>
             </div>
