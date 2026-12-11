@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <odoo>
-    <!-- Formato Carta Horizontal con DPI estandar de Odoo (90) y margenes simetricos -->
+    <!-- Formato Carta Horizontal calibrado a 96 DPI nativos de WebKit con margenes simetricos -->
     <record id="paperformat_weekly_attendance_letter_landscape" model="report.paperformat">
         <field name="name">Carta Horizontal - Resumen Semanal Asistencia</field>
         <field name="default" eval="False"/>
@@ -14,7 +14,7 @@
         <field name="margin_right">12</field>
         <field name="header_line" eval="False"/>
         <field name="header_spacing">18</field>
-        <field name="dpi">90</field>
+        <field name="dpi">96</field>
     </record>
 
     <record id="action_report_weekly_employee_attendance" model="ir.actions.report">
@@ -30,14 +30,16 @@
     </record>
 
     <template id="report_weekly_attendance_doc">
-        <t t-call="web.html_container">
+        <!-- Se llama web.report_layout directamente para quitar class="container" del body -->
+        <t t-set="body_classname" t-value="'o_hersan_landscape'"/>
+        <t t-call="web.report_layout">
             <meta charset="utf-8"/>
             <t t-set="company" t-value="company or env.company"/>
 
-            <!-- Encabezado sin etiquetas table para evitar bordes globales de Odoo -->
-            <div class="header" style="width: 100%; font-family: Arial, Helvetica, sans-serif; font-size: 10px; color: #000000; border-bottom: 1.5px solid #000000; padding-bottom: 5px;">
+            <!-- Encabezado a ancho completo (100% entre margen izquierdo y derecho) -->
+            <div class="header" style="width: 100%; margin: 0; padding: 0 0 5px 0; font-family: Arial, Helvetica, sans-serif; font-size: 10px; color: #000000; border-bottom: 1.5px solid #000000;">
                 <style type="text/css">
-                    html, body, .container, #wrapwrap, main {
+                    html, body, #wrapwrap, main {
                         width: 100% !important;
                         max-width: 100% !important;
                         margin: 0 !important;
@@ -62,10 +64,10 @@
                 </div>
             </div>
 
-            <!-- Pie de pagina sin bordes ni margenes de Bootstrap -->
-            <div class="footer" style="width: 100%; font-family: Arial, Helvetica, sans-serif; font-size: 9px; color: #333333; padding-top: 3px;">
+            <!-- Pie de pagina a ancho completo -->
+            <div class="footer" style="width: 100%; margin: 0; padding: 3px 0 0 0; font-family: Arial, Helvetica, sans-serif; font-size: 9px; color: #333333;">
                 <style type="text/css">
-                    html, body, .container, #wrapwrap, main {
+                    html, body, #wrapwrap, main {
                         width: 100% !important;
                         max-width: 100% !important;
                         margin: 0 !important;
@@ -82,10 +84,10 @@
                 </div>
             </div>
 
-            <!-- Cuerpo principal centrado al 100% del ancho imprimible -->
-            <div class="article" style="width: 100%; font-family: Arial, Helvetica, sans-serif; font-size: 11.5px; color: #000000;">
+            <!-- Cuerpo principal centrado con margenes simetricos -->
+            <div class="article" style="width: 100%; margin: 0; padding: 0; font-family: Arial, Helvetica, sans-serif; font-size: 11.5px; color: #000000;">
                 <style type="text/css">
-                    html, body, #wrapwrap, .container, .container-fluid, main, .article, .page {
+                    html, body, .o_hersan_landscape, #wrapwrap, main, .article, .page {
                         width: 100% !important;
                         max-width: 100% !important;
                         margin-left: 0 !important;
@@ -99,7 +101,7 @@
                 <t t-foreach="sheets" t-as="sheet">
                     <div class="page" t-att-style="'width: 100%; page-break-after: always;' if not sheet_last else 'width: 100%;'">
 
-                        <!-- Titulo y periodo semanal usando bloques div (sin bordes) -->
+                        <!-- Titulo y periodo semanal -->
                         <div style="display: table; width: 100%; margin-bottom: 12px;">
                             <div style="display: table-cell; width: 52%; vertical-align: middle; text-align: left;">
                                 <div style="font-weight: 700; color: #000000; letter-spacing: 0.4px; font-size: 20px;">
@@ -121,7 +123,7 @@
                             </div>
                         </div>
 
-                        <!-- Banda de datos del empleado limpia sin bordes verticales internos -->
+                        <!-- Banda de datos del empleado -->
                         <div style="display: table; width: 100%; margin-bottom: 14px; background-color: #f3f4f6; border-top: 1.5px solid #000000; border-bottom: 1.5px solid #000000; font-size: 11.5px;">
                             <div style="display: table-cell; padding: 8px 10px; width: 38%;">
                                 <span style="font-size: 9px; text-transform: uppercase; color: #333333; font-weight: 700;">Empleado</span><br/>
@@ -141,8 +143,8 @@
                             </div>
                         </div>
 
-                        <!-- Unica tabla del documento: centrada, letra 11.5px y filas amplias -->
-                        <table style="width: 100%; margin: 0 auto; table-layout: fixed; font-size: 11.5px; border-collapse: collapse; border: 1.5px solid #000000;">
+                        <!-- Tabla de asistencias -->
+                        <table style="width: 100%; table-layout: fixed; font-size: 11.5px; border-collapse: collapse; border: 1.5px solid #000000;">
                             <thead>
                                 <tr style="background-color: #e5e7eb; color: #000000; border-bottom: 1.5px solid #000000;">
                                     <th style="padding: 9px 5px; width: 9.5%; border: 1px solid #4b5563; text-align: left; font-weight: 700;">Fecha</th>
@@ -204,7 +206,7 @@
                             </tfoot>
                         </table>
 
-                        <!-- Firma sin etiquetas table ni recuadro exterior -->
+                        <!-- Firma de conformidad -->
                         <div style="display: table; width: 100%; margin-top: 28px; font-size: 11px;">
                             <div style="display: table-cell; width: 56%;"></div>
                             <div style="display: table-cell; width: 44%; text-align: center;">
