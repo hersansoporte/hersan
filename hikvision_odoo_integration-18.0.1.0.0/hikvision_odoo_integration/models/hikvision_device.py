@@ -611,7 +611,7 @@ class HikvisionDevice(models.Model):
                 open_att.comida_out,
                 open_att.comida_in,
             ]))
-            if 0 <= (pass_time - last_ts).total_seconds() < 45:
+            if 0 <= (pass_time - last_ts).total_seconds() < 180:
                 return "skipped"
 
         if attendance_status == "checkIn":
@@ -627,7 +627,7 @@ class HikvisionDevice(models.Model):
                 ("employee_id", "=", employee.id),
                 ("check_out", "!=", False),
             ], order="check_out desc", limit=1)
-            if last_closed and 0 <= (pass_time - last_closed.check_out).total_seconds() < 45:
+            if last_closed and 0 <= (pass_time - last_closed.check_out).total_seconds() < 180:
                 return "skipped"
 
             Attendance.sudo()._process_hikvision_punch(employee, pass_time, "checkIn")
@@ -638,7 +638,7 @@ class HikvisionDevice(models.Model):
                 ("employee_id", "=", employee.id),
                 ("check_out", "!=", False),
             ], order="check_out desc", limit=1)
-            if last_closed and 0 <= (pass_time - last_closed.check_out).total_seconds() < 45:
+            if last_closed and 0 <= (pass_time - last_closed.check_out).total_seconds() < 180:
                 return "skipped"
 
             Attendance.sudo()._process_hikvision_punch(employee, pass_time, attendance_status)
