@@ -9,17 +9,22 @@ class HrContract(models.Model):
 
     def write(self, vals):
         """Evita que el cambio de horario recalcule ausencias historicas ya cerradas."""
-        if (
-            "resource_calendar_id" in vals
-            and not any(k in vals for k in ("date_start", "date_end", "state"))
-        ):
+        if "resource_calendar_id" in vals:
             cal_val = {"resource_calendar_id": vals["resource_calendar_id"]}
             other_vals = {k: v for k, v in vals.items() if k != "resource_calendar_id"}
 
             # Escribe el nuevo calendario saltando el recalculo retroactivo de ausencias pasadas
             res = super(HolidaysHrContract, self).write(cal_val)
             if other_vals:
-                res = super().write(other_vals) and res
+                # Evita que date_start/date_end enviados sin cambios reales por el formulario disparen hr_holidays_contract
+                clean_other = dict(other_vals)
+                for d_field in ("date_start", "date_end"):
+                    if d_field in clean_other and all(
+                        (c[d_field] or False) == (clean_other[d_field] or False) for c in self
+                    ):
+                        clean_other.pop(d_field)
+                if clean_other:
+                    res = super().write(clean_other) and res
 
             # Sincroniza calendario solo en ausencias futuras sin bloquear por saldos historicos
             today_start = datetime.combine(fields.Date.context_today(self), time.min)
