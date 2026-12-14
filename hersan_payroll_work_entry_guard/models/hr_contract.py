@@ -1,5 +1,5 @@
-from datetime import datetime, time, timedelta
-from odoo import Command, fields, models
+from datetime import datetime, time
+from odoo import fields, models
 from odoo.exceptions import ValidationError
 from odoo.addons.hr_holidays_contract.models.hr_contract import HrContract as HolidaysHrContract
 
@@ -16,7 +16,6 @@ class HrContract(models.Model):
             # Escribe el nuevo calendario saltando el recalculo retroactivo de ausencias pasadas
             res = super(HolidaysHrContract, self).write(cal_val)
             if other_vals:
-                # Evita que date_start/date_end enviados sin cambios reales por el formulario disparen hr_holidays_contract
                 clean_other = dict(other_vals)
                 for d_field in ("date_start", "date_end"):
                     if d_field in clean_other and all(
@@ -59,27 +58,28 @@ class HrContract(models.Model):
         return super().write(vals)
 
     def _regenerate_work_entries_by_calendar(self):
-        """Regenerate unvalidated work entries cleanly when resource_calendar_id changes."""
+        """Regenera entradas no validadas directamente sin usar el wizard ni tocar periodos cerrados."""
         WorkEntry = self.env["hr.work.entry"].sudo()
-        wizard = self.env["hr.work.entry.regeneration.wizard"]
+        today_start = datetime.combine(fields.Date.context_today(self), time.min)
 
         for contract in self.filtered(lambda c: c.employee_id and c.state == "open"):
-            last_validated = WorkEntry.search(
+            last_past_validated = WorkEntry.search(
                 [
                     ("employee_id", "=", contract.employee_id.id),
                     ("state", "=", "validated"),
+                    ("date_stop", "!=", False),
+                    ("date_start", "<=", today_start),
                 ],
                 order="date_stop desc",
                 limit=1,
             )
-            min_start = False
-            if last_validated and last_validated.date_stop:
-                safe_date = last_validated.date_stop.date() + timedelta(days=1)
-                min_start = datetime.combine(safe_date, time.min)
+            min_start = last_past_validated.date_stop if last_past_validated else False
 
             domain = [
                 ("employee_id", "=", contract.employee_id.id),
                 ("state", "in", ("draft", "conflict")),
+                ("date_start", "!=", False),
+                ("date_stop", "!=", False),
             ]
             if min_start:
                 domain.append(("date_start", ">=", min_start))
@@ -88,18 +88,35 @@ class HrContract(models.Model):
             if not work_entries:
                 continue
 
-            date_from = work_entries[0].date_start.date()
-            date_to = work_entries[-1].date_stop.date()
-            if date_from > date_to:
+            gen_from = work_entries[0].date_start
+            gen_to = max(w.date_stop for w in work_entries)
+            if gen_from >= gen_to:
                 continue
 
-            # Limpiar duplicados/conflictos no validados antes de regenerar el nuevo horario
+            # Eliminar borradores/conflictos abiertos en el rango antes de regenerar
             work_entries.unlink()
 
-            wizard.create(
-                {
-                    "employee_ids": [Command.set(contract.employee_id.ids)],
-                    "date_from": date_from,
-                    "date_to": date_to,
-                }
-            ).regenerate_work_entries()
+            # Dividir el rango alrededor de cualquier entrada ya validada
+            validated_in_range = WorkEntry.search(
+                [
+                    ("employee_id", "=", contract.employee_id.id),
+                    ("state", "=", "validated"),
+                    ("date_stop", ">", gen_from),
+                    ("date_start", "<", gen_to),
+                ],
+                order="date_start asc",
+            )
+
+            cursor = gen_from
+            intervals = []
+            for v in validated_in_range:
+                if v.date_start > cursor:
+                    intervals.append((cursor, v.date_start))
+                if v.date_stop > cursor:
+                    cursor = v.date_stop
+            if cursor < gen_to:
+                intervals.append((cursor, gen_to))
+
+            for sub_from, sub_to in intervals:
+                if sub_from < sub_to:
+                    contract._generate_work_entries(sub_from, sub_to)
