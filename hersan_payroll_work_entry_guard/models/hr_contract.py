@@ -58,7 +58,7 @@ class HrContract(models.Model):
         return super().write(vals)
 
     def _regenerate_work_entries_by_calendar(self):
-        """Regenera entradas no validadas directamente sin usar el wizard ni tocar periodos cerrados."""
+        """Regenera entradas no validadas forzando el nuevo horario sin tocar periodos cerrados."""
         WorkEntry = self.env["hr.work.entry"].sudo()
         today_start = datetime.combine(fields.Date.context_today(self), time.min)
 
@@ -85,16 +85,36 @@ class HrContract(models.Model):
                 domain.append(("date_start", ">=", min_start))
 
             work_entries = WorkEntry.search(domain, order="date_start asc")
-            if not work_entries:
+
+            starts = []
+            stops = []
+            if work_entries:
+                starts.append(work_entries[0].date_start)
+                stops.append(max(w.date_stop for w in work_entries))
+
+            fallback_from = min_start or max(
+                today_start,
+                datetime.combine(contract.date_start, time.min),
+            )
+            if contract.date_generated_to and contract.date_generated_to > fallback_from:
+                starts.append(fallback_from)
+                stops.append(contract.date_generated_to)
+
+            if not starts or not stops:
                 continue
 
-            gen_from = work_entries[0].date_start
-            gen_to = max(w.date_stop for w in work_entries)
+            gen_from = min(starts)
+            gen_to = max(stops)
+            if contract.date_end:
+                contract_end_dt = datetime.combine(contract.date_end, time.max)
+                if gen_to > contract_end_dt:
+                    gen_to = contract_end_dt
             if gen_from >= gen_to:
                 continue
 
             # Eliminar borradores/conflictos abiertos en el rango antes de regenerar
-            work_entries.unlink()
+            if work_entries:
+                work_entries.unlink()
 
             # Dividir el rango alrededor de cualquier entrada ya validada
             validated_in_range = WorkEntry.search(
@@ -119,4 +139,11 @@ class HrContract(models.Model):
 
             for sub_from, sub_to in intervals:
                 if sub_from < sub_to:
-                    contract._generate_work_entries(sub_from, sub_to)
+                    reset_vals = {}
+                    if contract.date_generated_to and contract.date_generated_to > sub_from:
+                        reset_vals["date_generated_to"] = sub_from
+                    if contract.date_generated_from and contract.date_generated_from > sub_from:
+                        reset_vals["date_generated_from"] = sub_from
+                    if reset_vals:
+                        contract.sudo().write(reset_vals)
+                    contract.sudo()._generate_work_entries(sub_from, sub_to)
