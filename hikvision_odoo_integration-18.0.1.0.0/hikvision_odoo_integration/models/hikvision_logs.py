@@ -733,5 +733,6 @@ class ResourceCalendarAttendance(models.Model):
     @api.model
     def get_week_type(self, date):
         res = super().get_week_type(date)
-        return str(1 - int(res))
+        return 1 - int(res)
+
 
