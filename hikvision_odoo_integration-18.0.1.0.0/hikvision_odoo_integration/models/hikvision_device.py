@@ -93,13 +93,12 @@ class HikvisionDevice(models.Model):
             calendar = employee.resource_calendar_id
         return calendar
 
-    def _get_calendar_week_type(self, calendar, target_date):
+        def _get_calendar_week_type(self, calendar, target_date):
         """Return '0' (Primera) or '1' (Segundo) if calendar rotates weekly, else False."""
         if not calendar or not getattr(calendar, "two_weeks_calendar", False):
             return False
-        if hasattr(calendar, "get_week_type"):
-            return str(calendar.get_week_type(target_date))
-        return str(int(math.floor((target_date.toordinal() - 1) / 7) % 2))
+        return str(self.env['resource.calendar.attendance'].get_week_type(target_date))
+
 
     def _float_to_local_datetime(self, local_date, hour_float, local_tz):
         """Convert a date and Odoo float hour (e.g. 14.5 -> 14:30, 24.0 -> 23:59:59) to aware datetime."""

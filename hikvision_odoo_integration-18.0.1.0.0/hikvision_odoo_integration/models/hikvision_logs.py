@@ -726,3 +726,12 @@ class HrLeave(models.Model):
                     if atts:
                         atts._compute_observaciones()
         return res
+        
+class ResourceCalendarAttendance(models.Model):
+    _inherit = 'resource.calendar.attendance'
+
+    @api.model
+    def get_week_type(self, date):
+        res = super().get_week_type(date)
+        return str(1 - int(res))
+
