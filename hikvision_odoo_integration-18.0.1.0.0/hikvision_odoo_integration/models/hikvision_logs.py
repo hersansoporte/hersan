@@ -117,9 +117,12 @@ class HrAttendance(models.Model):
         tracking=True,
     )
 
-    def _get_employee_local_tz(self, employee):
+    def _hik_get_employee_calendar(self, employee):
         contract = getattr(employee, 'contract_id', False)
-        calendar = employee.resource_calendar_id or (contract and contract.resource_calendar_id)
+        return (contract and contract.resource_calendar_id) or employee.resource_calendar_id
+
+    def _get_employee_local_tz(self, employee):
+        calendar = self._hik_get_employee_calendar(employee)
         tz_name = (
             employee.tz
             or (calendar and calendar.tz)
@@ -131,9 +134,6 @@ class HrAttendance(models.Model):
         except pytz.UnknownTimeZoneError:
             return pytz.timezone('America/Mexico_City')
 
-    def _hik_get_employee_calendar(self, employee):
-        contract = getattr(employee, 'contract_id', False)
-        return employee.resource_calendar_id or (contract and contract.resource_calendar_id)
 
     def _float_hour_to_naive_utc(self, base_date, hour_float, local_tz):
         total_seconds = int(round(hour_float * 3600.0))

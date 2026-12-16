@@ -207,17 +207,38 @@ class AttendanceApproval(models.Model):
         if template:
             template.send_mail(self.id, force_send=True)
 
+    def _get_expected_daily_hours(self, employee, target_date, fallback_hours):
+        """Return expected working hours for target_date from employee's calendar, or fallback_hours."""
+        contract = getattr(employee, 'contract_id', False)
+        calendar = (contract and contract.resource_calendar_id) or employee.resource_calendar_id
+        if not calendar or not calendar.attendance_ids:
+            return fallback_hours
+
+        dow = str(target_date.weekday())
+        lines = calendar.attendance_ids.filtered(
+            lambda l: l.dayofweek == dow and l.day_period != 'lunch' and l.hour_to > l.hour_from
+        )
+        if getattr(calendar, 'two_weeks_calendar', False):
+            week_type = str(self.env['resource.calendar.attendance'].get_week_type(target_date))
+            typed_lines = lines.filtered(lambda l: not l.week_type or l.week_type == week_type)
+            if typed_lines:
+                lines = typed_lines
+
+        if not lines:
+            return 0.0
+        return sum((l.hour_to - l.hour_from) for l in lines)
+
     @api.model
     def cron_check_attendance_approvals(self):
         """
         Cron job to automatically create attendance approval requests.
-        It identifies employees who have worked less than the minimum required hours
+        It identifies employees who have worked less than the expected scheduled hours
         for the current day and creates a 'draft' approval request for them,
         then sends a notification. This runs only if HR approval is enabled.
         """
         if not self.env['ir.config_parameter'].sudo().get_param('hikvision_odoo_integration.enable_hr_approval'):
             return
-        min_hours = float(
+        default_min_hours = float(
             self.env['ir.config_parameter'].sudo().get_param('hikvision_odoo_integration.minimum_working_hours', '8.0'))
         today = fields.Date.today()
         employees = self.env['hr.employee'].search([])
@@ -234,8 +255,9 @@ class AttendanceApproval(models.Model):
                 ('check_in', '<=', datetime.combine(today, dt_time.max)),
                 ('adjustment_approval_id', '=', False),
             ])
+            min_hours = self._get_expected_daily_hours(employee, today, default_min_hours)
             total_hours = sum((a.hik_worked_hours or 0.0) for a in attendances)
-            if attendances and total_hours < min_hours:
+            if attendances and min_hours > 0.0 and total_hours < min_hours:
                 approval = self.create({
                     'employee_id': employee.id,
                     'date': today,
