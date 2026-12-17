@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="view_hikvision_mobile_import_form" model="ir.ui.view">
+        <field name="name">hikvision.mobile.import.form</field>
+        <field name="model">hikvision.mobile.import</field>
+        <field name="arch" type="xml">
+            <form string="Importar Checadas Móviles (Hik-Connect)">
+                <sheet>
+                    <group>
+                        <group string="Archivo">
+                            <field name="file_name" invisible="1"/>
+                            <field name="file_data" filename="file_name" widget="binary"/>
+                            <field name="dry_run"/>
+                        </group>
+                        <group string="Ventanas de horario (hora local)">
+                            <field name="almuerzo_start" widget="float_time"/>
+                            <field name="almuerzo_end" widget="float_time"/>
+                            <field name="comida_start" widget="float_time"/>
+                            <field name="comida_end" widget="float_time"/>
+                        </group>
+                    </group>
+                    <group string="Resultado" invisible="not result_message">
+                        <field name="result_message" nolabel="1" readonly="1" colspan="2"/>
+                    </group>
+                </sheet>
+                <footer>
+                    <button name="action_import"
+                            type="object"
+                            string="Procesar archivo"
+                            class="btn-primary"/>
+                    <button string="Cerrar" class="btn-secondary" special="cancel"/>
+                </footer>
+            </form>
+        </field>
+    </record>
+
+    <record id="action_hikvision_mobile_import" model="ir.actions.act_window">
+        <field name="name">Importar Checadas Móviles</field>
+        <field name="res_model">hikvision.mobile.import</field>
+        <field name="view_mode">form</field>
+        <field name="target">new</field>
+    </record>
+
+    <menuitem id="hikvision_mobile_import_menu"
+              name="Importar Checadas Móviles"
+              parent="hikvision_menu"
+              action="action_hikvision_mobile_import"
+              sequence="40"
+              groups="hr.group_hr_manager"/>
+</odoo>

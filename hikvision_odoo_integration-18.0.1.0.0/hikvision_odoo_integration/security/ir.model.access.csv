@@ -6,3 +6,4 @@ access_attendance_approval_employee,attendance.approval.employee,model_attendanc
 access_attendance_approval,access_attendance_approval,model_attendance_approval,,1,1,1,1
 access_attendance_approval_manager,access_attendance_approval_manager,model_attendance_approval,hr.group_hr_manager,1,1,1,1
 access_attendance_rejection_wizard,access.attendance.rejection.wizard,model_attendance_rejection_wizard,hr.group_hr_manager,1,1,1,1
+access_hikvision_mobile_import,access.hikvision.mobile.import,model_hikvision_mobile_import,hr.group_hr_manager,1,1,1,1

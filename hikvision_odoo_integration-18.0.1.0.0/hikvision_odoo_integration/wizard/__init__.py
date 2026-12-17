@@ -21,3 +21,4 @@
 ################################################################################
 from . import hiskvision_management
 from . import attendance_rejection
+from . import hikvision_mobile_import

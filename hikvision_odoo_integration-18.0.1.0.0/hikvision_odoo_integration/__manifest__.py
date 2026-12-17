@@ -1,4 +1,4 @@
-	# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 ################################################################################
 #
 #    Cybrosys Technologies Pvt. Ltd.
@@ -21,7 +21,7 @@
 ################################################################################
 {
     'name': 'Hikvision Odoo Integration',
-    'version': '18.0.1.0.0',
+    'version': '18.0.1.0.1',
     'category': 'Discuss',
     'summary': 'Hikvision Biometric Device Integration with Employee Management',
     'description': """Automatically sync attendance data between Hikvision biometric devices and Odoo. 
@@ -31,7 +31,7 @@
     'company': 'Cybrosys Techno Solutions',
     'maintainer': 'Cybrosys Techno Solutions',
     'website': "https://www.cybrosys.com",
-    'depends': ['hr', 'hr_attendance','queue_job_cron_jobrunner','queue_job','mail','hr_holidays'],
+    'depends': ['hr', 'hr_attendance', 'queue_job_cron_jobrunner', 'queue_job', 'mail', 'hr_holidays'],
     'data': [
         'security/ir.model.access.csv',
         'security/security.xml',
@@ -46,12 +46,13 @@
         'views/hikvision_device_views.xml',
         'views/hikvision_employee_attendance_views.xml',
         'views/res_config_settings_views.xml',
-		'wizard/attendance_rejection_views.xml',
-],
+        'wizard/attendance_rejection_views.xml',
+        'wizard/hikvision_mobile_import_views.xml',
+    ],
     'assets': {
-            'web.assets_backend': [
-                'hikvision_odoo_integration/static/src/css/attendance_rejection.scss',
-            ],
+        'web.assets_backend': [
+            'hikvision_odoo_integration/static/src/css/attendance_rejection.scss',
+        ],
     },
     'license': 'AGPL-3',
     'images': ['static/description/banner.jpg'],
