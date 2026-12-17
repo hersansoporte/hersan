@@ -10,7 +10,7 @@ from datetime import date, datetime, time, timedelta
 import pytz
 
 from odoo import _, fields, models
-from odoo.exceptions import UserError
+from odoo.exceptions import UserError, ValidationError
 
 _logger = logging.getLogger(__name__)
 
@@ -79,9 +79,6 @@ class HikvisionMobileImport(models.TransientModel):
     comida_end = fields.Float(string='Fin ventana Comida', default=16.5)
     result_message = fields.Text(string='Resultado', readonly=True)
 
-    # ------------------------------------------------------------------
-    # Utilidades de lectura y parseo
-    # ------------------------------------------------------------------
     def _normalize_text(self, value):
         text = str(value or '').strip().lower()
         text = unicodedata.normalize('NFKD', text)
@@ -133,7 +130,6 @@ class HikvisionMobileImport(models.TransientModel):
                 rows.append(row_vals)
             return rows
 
-        # CSV / TXT fallback
         decoded = None
         for enc in ('utf-8-sig', 'utf-8', 'latin-1'):
             try:
@@ -180,7 +176,6 @@ class HikvisionMobileImport(models.TransientModel):
         text = str(val or '').strip()
         if not text:
             return None
-        # Quitar parte horaria si viene junto con la fecha (espacio o 'T')
         date_part = re.split(r'[ T]', text, maxsplit=1)[0]
         for fmt in ('%d/%m/%Y', '%d-%m-%Y', '%Y-%m-%d', '%Y/%m/%d', '%d/%m/%y'):
             try:
@@ -302,6 +297,34 @@ class HikvisionMobileImport(models.TransientModel):
             'mobile_checkin': bool(att.mobile_checkin),
         }
 
+    def _prepare_later_open_attendances(self, employee, utc_dt):
+        """Cierra asistencias abiertas sin check_out para permitir crear un registro histórico."""
+        open_atts = self.env['hr.attendance'].search([
+            ('employee_id', '=', employee.id),
+            ('check_out', '=', False),
+        ], order='check_in asc')
+        closed_notes = []
+        wrote_any = False
+        for open_att in open_atts:
+            # Si la asistencia abierta es posterior a utc_dt, cerrarla al menos 1 min después de su check_in
+            close_dt = max(utc_dt, open_att.check_in + timedelta(minutes=1))
+            local_open = pytz.UTC.localize(open_att.check_in).astimezone(LOCAL_TZ).strftime('%d/%m/%Y %H:%M')
+            local_close = pytz.UTC.localize(close_dt).astimezone(LOCAL_TZ).strftime('%d/%m/%Y %H:%M')
+            note = self._append_note(
+                open_att.observaciones,
+                'Cierre automático por importación móvil histórica (%s -> %s; revisar salida real)' % (local_open, local_close),
+            )
+            if not self.dry_run:
+                open_att.sudo().write({
+                    'check_out': close_dt,
+                    'observaciones': note,
+                })
+                wrote_any = True
+            closed_notes.append('cerró turno abierto %s' % local_open)
+        if wrote_any:
+            self.env['hr.attendance'].flush_model()
+        return closed_notes
+
     def _apply_to_attendance(self, state, employee, utc_dt, location, remark):
         """Aplica una checada móvil al estado del día (real o simulado)."""
         if state['has_approval']:
@@ -316,20 +339,29 @@ class HikvisionMobileImport(models.TransientModel):
 
         # Caso 1: no existe asistencia ese día -> crear registro nuevo
         if not state['exists']:
+            closed_info = self._prepare_later_open_attendances(employee, utc_dt)
             note = self._format_note('Entrada', location, remark)
+            if closed_info:
+                note = self._append_note(note, 'Nota: %s al importar fecha anterior' % '; '.join(closed_info))
             if not self.dry_run:
-                new_att = Attendance.create({
-                    'employee_id': employee.id,
-                    'check_in': utc_dt,
-                    'mobile_checkin': True,
-                    'observaciones': note,
-                })
-                state['att_rec'] = new_att
+                try:
+                    new_att = Attendance.sudo().create({
+                        'employee_id': employee.id,
+                        'check_in': utc_dt,
+                        'mobile_checkin': True,
+                        'observaciones': note,
+                    })
+                    state['att_rec'] = new_att
+                except ValidationError as exc:
+                    return 'conflict', 'Conflicto de validación al crear Entrada: %s' % str(exc)
             state['exists'] = True
             state['check_in'] = utc_dt
             state['mobile_checkin'] = True
             state['obs'] = note
-            return 'create', 'Crear asistencia -> Entrada'
+            msg = 'Crear asistencia -> Entrada'
+            if closed_info:
+                msg += ' (%s)' % '; '.join(closed_info)
+            return 'create', msg
 
         hour_float = self._local_hour_float(utc_dt)
 
@@ -351,7 +383,7 @@ class HikvisionMobileImport(models.TransientModel):
             move_mob_field, move_label = SLOT_META[target_move]
             note = self._append_note(state['obs'], self._format_note('Entrada', location, remark))
             if not self.dry_run:
-                state['att_rec'].write({
+                state['att_rec'].sudo().write({
                     target_move: prev_in,
                     move_mob_field: prev_mob,
                     'check_in': utc_dt,
@@ -395,7 +427,7 @@ class HikvisionMobileImport(models.TransientModel):
         mob_field, slot_label = SLOT_META[slot]
         note = self._append_note(state['obs'], self._format_note(slot_label, location, remark))
         if not self.dry_run:
-            state['att_rec'].write({
+            state['att_rec'].sudo().write({
                 slot: utc_dt,
                 mob_field: True,
                 'observaciones': note,
@@ -407,9 +439,6 @@ class HikvisionMobileImport(models.TransientModel):
             return 'update', 'Actualizar -> Salida (reemplaza cierre preventivo)'
         return 'update', 'Actualizar -> %s' % slot_label
 
-    # ------------------------------------------------------------------
-    # Acción principal del botón
-    # ------------------------------------------------------------------
     def action_import(self):
         self.ensure_one()
         if not (self.almuerzo_start < self.almuerzo_end <= self.comida_start < self.comida_end):
@@ -478,7 +507,6 @@ class HikvisionMobileImport(models.TransientModel):
                 details.append('[%s] ID %s (%s) -> %s' % (ts_label, emp_no, item['full_name'] or '?', reason))
                 continue
 
-            # Auditoría en hikvision.logs (punch_type = '6' Mobile Punch)
             dup_log = Logs.search([
                 ('employee_id', '=', employee.id),
                 ('punch_type', '=', '6'),
@@ -496,7 +524,7 @@ class HikvisionMobileImport(models.TransientModel):
                     }
                     if mobile_att_type:
                         log_vals['attendance_type'] = mobile_att_type
-                    Logs.create(log_vals)
+                    Logs.sudo().create(log_vals)
 
             state_key = (employee.id, item['local_date'])
             if state_key not in day_states:
