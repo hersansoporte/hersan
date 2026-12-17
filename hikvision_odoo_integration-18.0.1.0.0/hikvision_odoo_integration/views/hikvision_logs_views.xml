@@ -47,6 +47,9 @@
             <xpath expr="//field[@name='overtime_hours']" position="attributes">
                 <attribute name="column_invisible">1</attribute>
             </xpath>
+            <xpath expr="//field[@name='validated_overtime_hours']" position="attributes">
+                <attribute name="column_invisible">1</attribute>
+            </xpath>
         </field>
     </record>
 
@@ -108,24 +111,17 @@
             </xpath>
         </field>
     </record>
+
     <record id="hr_attendance.hr_attendance_action" model="ir.actions.act_window">
         <field name="domain">[]</field>
     </record>
+
     <record id="hr_attendance.hr_attendance_reporting" model="ir.actions.act_window">
         <field name="view_mode">list,form,pivot,graph</field>
         <field name="view_ids" eval="[(5, 0, 0)]"/>
         <field name="context">{'search_default_activeemployees': 1}</field>
     </record>
-    <record id="view_attendance_tree_hide_validated_overtime" model="ir.ui.view">
-        <field name="name">hr.attendance.list.hide.validated.overtime</field>
-        <field name="model">hr.attendance</field>
-        <field name="inherit_id" ref="hr_attendance.view_attendance_tree"/>
-        <field name="arch" type="xml">
-            <xpath expr="//field[@name='validated_overtime_hours']" position="attributes">
-                <attribute name="column_invisible">1</attribute>
-            </xpath>
-        </field>
-    </record>
+
     <record id="hr_attendance_view_form_hikvision_exception" model="ir.ui.view">
         <field name="name">hr.attendance.form.hikvision.exception</field>
         <field name="model">hr.attendance</field>

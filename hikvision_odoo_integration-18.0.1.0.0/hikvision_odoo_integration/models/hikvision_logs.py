@@ -11,9 +11,13 @@
 #
 ################################################################################
 from datetime import datetime, time, timedelta
+import logging
+
 import pytz
-from odoo.exceptions import UserError
+
 from odoo import api, fields, models
+
+_logger = logging.getLogger(__name__)
 
 
 class HikvisionLogs(models.Model):
@@ -25,31 +29,49 @@ class HikvisionLogs(models.Model):
         string='Date',
         help="Date on which the attendance punch was recorded."
     )
-
     employee_id = fields.Many2one(
         'hr.employee',
         string='Employee',
         help="Employee associated with this Hikvision attendance log."
     )
-    punch_type = fields.Selection([('0', 'Check In'), ('1', 'Check Out'),
-                                   ('2', 'Break Out'), ('3', 'Break In'),
-                                   ('4', 'Overtime In'), ('5', 'Overtime Out'),
-                                   ('255', 'Duplicate')],
-                                  string='Punching Type',
-                                  help='Punching type of the attendance')
-    attendance_type = fields.Selection([('1', 'Finger'), ('15', 'Face'),
-                                        ('2', 'Type_2'), ('3', 'Password'),
-                                        ('4', 'Card'), ('255', 'Duplicate')],
-                                       string='Category',
-                                       help="Attendance detecting methods")
-    punching_time = fields.Datetime(string='Punching Time',
-                                    help="Punching time in the device")
+    punch_type = fields.Selection(
+        [
+            ('0', 'Check In'),
+            ('1', 'Check Out'),
+            ('2', 'Break Out'),
+            ('3', 'Break In'),
+            ('4', 'Overtime In'),
+            ('5', 'Overtime Out'),
+            ('6', 'Mobile Punch'),
+            ('255', 'Duplicate'),
+        ],
+        string='Punching Type',
+        help='Punching type of the attendance',
+    )
+    attendance_type = fields.Selection(
+        [
+            ('1', 'Finger'),
+            ('15', 'Face'),
+            ('16', 'Mobile / App'),
+            ('2', 'Type_2'),
+            ('3', 'Password'),
+            ('4', 'Card'),
+            ('255', 'Duplicate'),
+        ],
+        string='Category',
+        help="Attendance detecting methods",
+    )
+    punching_time = fields.Datetime(
+        string='Punching Time',
+        help="Punching time in the device",
+    )
 
 
 class HrAttendance(models.Model):
     _inherit = 'hr.attendance'
 
     EXIT_GRACE_MINUTES = 10
+    MAX_OPEN_SHIFT_HOURS = 16.0
 
     almuerzo_out = fields.Datetime(string='Salida Almuerzo', readonly=True)
     almuerzo_in = fields.Datetime(string='Regreso Almuerzo', readonly=True)
@@ -62,6 +84,37 @@ class HrAttendance(models.Model):
     )
     wrong_checkout_as_checkin = fields.Boolean(
         string='Marcó salida al entrar',
+        readonly=True,
+        default=False,
+    )
+
+    mobile_checkin = fields.Boolean(
+        string='Entrada móvil',
+        readonly=True,
+        default=False,
+    )
+    mobile_almuerzo_out = fields.Boolean(
+        string='Salida almuerzo móvil',
+        readonly=True,
+        default=False,
+    )
+    mobile_almuerzo_in = fields.Boolean(
+        string='Regreso almuerzo móvil',
+        readonly=True,
+        default=False,
+    )
+    mobile_comida_out = fields.Boolean(
+        string='Salida comida móvil',
+        readonly=True,
+        default=False,
+    )
+    mobile_comida_in = fields.Boolean(
+        string='Regreso comida móvil',
+        readonly=True,
+        default=False,
+    )
+    mobile_checkout = fields.Boolean(
+        string='Salida móvil',
         readonly=True,
         default=False,
     )
@@ -121,6 +174,22 @@ class HrAttendance(models.Model):
         contract = getattr(employee, 'contract_id', False)
         return (contract and contract.resource_calendar_id) or employee.resource_calendar_id
 
+    def _hik_get_week_type(self, calendar, target_date):
+        """Return '0' or '1' for 2-week rotating calendars without altering global Odoo parity.
+
+        Controlled by ir.config_parameter 'hikvision_odoo_integration.invert_two_weeks_parity'
+        (defaults to 'True' to preserve HERSAN Turno 1/2/3/4 rotation).
+        """
+        if not calendar or not getattr(calendar, 'two_weeks_calendar', False):
+            return False
+        raw_week = int(self.env['resource.calendar.attendance'].get_week_type(target_date))
+        invert = str(
+            self.env['ir.config_parameter'].sudo().get_param(
+                'hikvision_odoo_integration.invert_two_weeks_parity', 'True'
+            )
+        ).lower() in ('true', '1', 'yes')
+        return str(1 - raw_week if invert else raw_week)
+
     def _get_employee_local_tz(self, employee):
         calendar = self._hik_get_employee_calendar(employee)
         tz_name = (
@@ -133,7 +202,6 @@ class HrAttendance(models.Model):
             return pytz.timezone(tz_name)
         except pytz.UnknownTimeZoneError:
             return pytz.timezone('America/Mexico_City')
-
 
     def _float_hour_to_naive_utc(self, base_date, hour_float, local_tz):
         total_seconds = int(round(hour_float * 3600.0))
@@ -151,7 +219,7 @@ class HrAttendance(models.Model):
         dow = str(target_date.weekday())
         lines = calendar.attendance_ids.filtered(lambda l: l.dayofweek == dow)
         if getattr(calendar, 'two_weeks_calendar', False):
-            week_type = str(self.env['resource.calendar.attendance'].get_week_type(target_date))
+            week_type = self._hik_get_week_type(calendar, target_date)
             typed_lines = lines.filtered(lambda l: not l.week_type or l.week_type == week_type)
             if typed_lines:
                 lines = typed_lines
@@ -173,7 +241,6 @@ class HrAttendance(models.Model):
         local_dt = pytz.UTC.localize(ref_dt_utc).astimezone(local_tz)
         punch_hour = local_dt.hour + local_dt.minute / 60.0 + local_dt.second / 3600.0
 
-        # Detectar si pertenece a turno nocturno (18:00 - 06:30)
         is_night = punch_hour >= 18.0 or punch_hour < 6.5
         if is_night:
             shift_date = local_dt.date() if punch_hour >= 18.0 else (local_dt.date() - timedelta(days=1))
@@ -199,7 +266,6 @@ class HrAttendance(models.Model):
                 info['comida_mins'] = int(round(sum((l.hour_to - l.hour_from) * 60.0 for l in night_lunch)))
             return info
 
-        # Turno diurno / mixto
         shift_date = local_dt.date()
         day_lines = self._get_calendar_day_lines(calendar, shift_date)
         work_lines = day_lines.filtered(lambda l: l.day_period != 'lunch')
@@ -236,7 +302,7 @@ class HrAttendance(models.Model):
         return (5.0 <= punch_hour <= 10.5) or (17.5 <= punch_hour <= 20.5)
 
     def _resolve_unlabeled_status(self, employee, open_att, punch_dt, raw_status):
-        """Normalize overtimeIn/overtimeOut/duplicate punches into standard attendance events."""
+        """Normalize overtimeIn/overtimeOut/duplicate/mobilePunch into standard attendance events."""
         status = (raw_status or '').strip()
         if status in ('checkIn', 'breakOut', 'breakIn', 'checkOut'):
             return status
@@ -244,7 +310,6 @@ class HrAttendance(models.Model):
         if status in ('overtimeOut', '5'):
             return 'checkOut'
 
-        # Para overtimeIn ('4') o Duplicate ('255' / sin boton en pantalla)
         if not open_att:
             return 'checkIn'
 
@@ -260,6 +325,9 @@ class HrAttendance(models.Model):
             open_att.comida_out and not open_att.comida_in
         ):
             return 'breakIn'
+
+        if open_att.comida_in:
+            return 'checkOut'
 
         return 'breakOut'
 
@@ -280,12 +348,11 @@ class HrAttendance(models.Model):
         ):
             break_seconds += (self.comida_in - self.comida_out).total_seconds()
 
+        total_seconds = 0.0
+        worked_seconds = 0.0
         if self.check_in and self.check_out and self.check_out >= self.check_in:
             total_seconds = (self.check_out - self.check_in).total_seconds()
             worked_seconds = max(0.0, total_seconds - break_seconds)
-        else:
-            total_seconds = 0.0
-            worked_seconds = 0.0
 
         return break_seconds, worked_seconds, total_seconds
 
@@ -293,12 +360,20 @@ class HrAttendance(models.Model):
     def _compute_worked_hours(self):
         super()._compute_worked_hours()
         for attendance in self:
-            if attendance.check_in and attendance.check_out:
+            if attendance.check_in and attendance.check_out and attendance.check_out > attendance.check_in:
                 _, worked_seconds, _ = attendance._get_attendance_duration_seconds()
-                worked_val = worked_seconds / 3600.0
-                attendance.worked_hours = worked_val
-                if 'hik_worked_hours' in attendance._fields:
-                    attendance.hik_worked_hours = worked_val
+                attendance.worked_hours = worked_seconds / 3600.0
+
+    @api.depends('check_in', 'check_out', 'almuerzo_out', 'almuerzo_in', 'comida_out', 'comida_in')
+    def _compute_hik_worked_hours(self):
+        for attendance in self:
+            if 'hik_worked_hours' not in attendance._fields:
+                continue
+            if attendance.check_in and attendance.check_out and attendance.check_out > attendance.check_in:
+                _, worked_seconds, _ = attendance._get_attendance_duration_seconds()
+                attendance.hik_worked_hours = worked_seconds / 3600.0
+            else:
+                attendance.hik_worked_hours = 0.0
 
     @api.depends('check_in', 'check_out', 'almuerzo_out', 'almuerzo_in', 'comida_out', 'comida_in')
     def _compute_break_and_total_hours(self):
@@ -319,7 +394,16 @@ class HrAttendance(models.Model):
             week_end_local.astimezone(pytz.UTC).replace(tzinfo=None),
         )
 
-    @api.depends('employee_id', 'check_in', 'check_out', 'worked_hours', 'almuerzo_out', 'almuerzo_in', 'comida_out', 'comida_in')
+    @api.depends(
+        'employee_id',
+        'check_in',
+        'check_out',
+        'worked_hours',
+        'almuerzo_out',
+        'almuerzo_in',
+        'comida_out',
+        'comida_in',
+    )
     def _compute_weekly_worked_hours(self):
         for attendance in self:
             if not attendance.employee_id or not attendance.check_in:
@@ -333,16 +417,19 @@ class HrAttendance(models.Model):
                 ('check_in', '>=', week_start_utc),
                 ('check_in', '<', week_end_utc),
             ])
-            total_week = sum(week_recs.mapped('worked_hours'))
-            attendance.weekly_worked_hours = max(0.0, total_week)
+            attendance.weekly_worked_hours = max(0.0, sum(week_recs.mapped('worked_hours')))
 
     def _get_approved_leaves_for_day(self, local_tz, local_in):
-        if 'hr.leave' not in self.env or not self.employee_id:
+        """Return validated hr.leave records overlapping the local day of local_in."""
+        self.ensure_one()
+        if 'hr.leave' not in self.env or not self.employee_id or not local_in:
             return []
+
         day_start_local = local_in.replace(hour=0, minute=0, second=0, microsecond=0)
         day_end_local = day_start_local + timedelta(days=1)
         day_start_utc = day_start_local.astimezone(pytz.UTC).replace(tzinfo=None)
         day_end_utc = day_end_local.astimezone(pytz.UTC).replace(tzinfo=None)
+
         return self.env['hr.leave'].sudo().search([
             ('employee_id', '=', self.employee_id.id),
             ('state', '=', 'validate'),
@@ -363,6 +450,12 @@ class HrAttendance(models.Model):
         'excepcion_autorizada',
         'motivo_excepcion',
         'nota_excepcion',
+        'mobile_checkin',
+        'mobile_almuerzo_out',
+        'mobile_almuerzo_in',
+        'mobile_comida_out',
+        'mobile_comida_in',
+        'mobile_checkout',
     )
     def _compute_observaciones(self):
         motivo_labels = dict(self._fields['motivo_excepcion'].selection)
@@ -465,13 +558,29 @@ class HrAttendance(models.Model):
                 else:
                     notes.append(f"Excepción autorizada: {motivo_txt}")
 
+            mobile_events = []
+            if attendance.mobile_checkin:
+                mobile_events.append("Entrada")
+            if attendance.mobile_almuerzo_out:
+                mobile_events.append("Salida almuerzo")
+            if attendance.mobile_almuerzo_in:
+                mobile_events.append("Regreso almuerzo")
+            if attendance.mobile_comida_out:
+                mobile_events.append("Salida comida")
+            if attendance.mobile_comida_in:
+                mobile_events.append("Regreso comida")
+            if attendance.mobile_checkout:
+                mobile_events.append("Salida")
+            if mobile_events:
+                notes.append(f"Checó en celular ({', '.join(mobile_events)})")
+
             attendance.observaciones = " | ".join(notes) if notes else False
 
-    def _recompute_sibling_week_records(self):
+    def _recompute_sibling_week_records(self, extra_weeks=None):
         """Keep weekly_worked_hours synchronized across all days of the same employee week."""
         if self.env.context.get('skip_weekly_sync'):
             return
-        affected_weeks = set()
+        affected_weeks = set(extra_weeks or ())
         for rec in self:
             if rec.employee_id and rec.check_in:
                 w_start, w_end = rec._get_week_bounds_utc(rec.employee_id, rec.check_in)
@@ -513,32 +622,34 @@ class HrAttendance(models.Model):
         return records
 
     def write(self, vals):
+        prev_weeks = set()
+        if 'employee_id' in vals or 'check_in' in vals:
+            for rec in self:
+                if rec.employee_id and rec.check_in:
+                    w_start, w_end = rec._get_week_bounds_utc(rec.employee_id, rec.check_in)
+                    prev_weeks.add((rec.employee_id.id, w_start, w_end))
         res = super().write(vals)
         trigger_fields = {
             'employee_id', 'check_in', 'check_out',
             'almuerzo_out', 'almuerzo_in', 'comida_out', 'comida_in', 'worked_hours',
         }
         if trigger_fields.intersection(vals.keys()):
-            self._recompute_sibling_week_records()
+            self._recompute_sibling_week_records(extra_weeks=prev_weeks)
         return res
 
     def _classify_break_slot(self, employee, punch_dt_utc):
         local_tz = self._get_employee_local_tz(employee)
         local_dt = pytz.UTC.localize(punch_dt_utc).astimezone(local_tz)
-        dow = str(local_dt.weekday())
         punch_hour = local_dt.hour + local_dt.minute / 60.0 + local_dt.second / 3600.0
 
-        # Turno nocturno (19:00 - 06:30): solo tiene Cena
         if punch_hour >= 19.0 or punch_hour < 6.5:
             return 'comida'
 
         calendar = self._hik_get_employee_calendar(employee)
-        lunch_lines = (
-            calendar.attendance_ids.filtered(lambda l: l.day_period == 'lunch')
-            if calendar
-            else self.env['resource.calendar.attendance']
-        )
-        day_lunch = lunch_lines.filtered(lambda l: l.dayofweek == dow) or lunch_lines
+        day_lines = self._get_calendar_day_lines(calendar, local_dt.date())
+        day_lunch = day_lines.filtered(lambda l: l.day_period == 'lunch')
+        if not day_lunch and calendar:
+            day_lunch = calendar.attendance_ids.filtered(lambda l: l.day_period == 'lunch')
         daytime_breaks = day_lunch.filtered(lambda l: 6.5 <= l.hour_from < 19.0)
 
         if daytime_breaks:
@@ -547,18 +658,15 @@ class HrAttendance(models.Model):
             )
             comida_slots = daytime_breaks - almuerzo_slots
 
-            # Horarios con Almuerzo (10:00 - 10:15) y Comida (14:45 - 15:30)
             if almuerzo_slots and comida_slots:
                 alm_mid = sum((l.hour_from + l.hour_to) / 2.0 for l in almuerzo_slots) / len(almuerzo_slots)
                 com_mid = sum((l.hour_from + l.hour_to) / 2.0 for l in comida_slots) / len(comida_slots)
                 cutoff = (alm_mid + com_mid) / 2.0
                 return 'almuerzo' if punch_hour < cutoff else 'comida'
 
-            # Horarios sin Almuerzo (ej. Standard 48 hours/week 14:00 - 14:30)
             if not almuerzo_slots and comida_slots:
                 return 'almuerzo' if punch_hour < 11.5 else 'comida'
 
-        # Sin contrato ni calendario asignado: antes de 12:30 es Almuerzo, desde 12:30 es Comida
         return 'almuerzo' if punch_hour < 12.5 else 'comida'
 
     def _build_missing_checkin_vals(self, employee, punch_dt):
@@ -572,55 +680,66 @@ class HrAttendance(models.Model):
             ('check_in', '<=', punch_dt),
         ], order='check_out desc, check_in desc', limit=1)
         if prev_att and prev_att.check_out and prev_att.check_out >= checkin_val:
-            checkin_val = min(punch_dt, prev_att.check_out + timedelta(seconds=1))
+            safe_start = prev_att.check_out + timedelta(seconds=1)
+            checkin_val = safe_start if safe_start <= punch_dt else punch_dt
 
         return {
             'employee_id': employee.id,
             'check_in': checkin_val,
-            'missing_checkin_punch': punch_dt if sched_start else False,
+            'missing_checkin_punch': punch_dt,
         }
 
-    def _is_attendance_locked_by_work_entry(self, att):
-        if not att:
+    def _safe_attendance_write(self, attendance, vals, is_stale_close=False):
+        """Write attendance fields inside a savepoint so locked work entries do not abort the batch."""
+        if not attendance or not vals:
             return False
-        if 'hr.work.entry' in self.env and 'attendance_id' in self.env['hr.work.entry']._fields:
-            return bool(self.env['hr.work.entry'].sudo().search_count([
-                ('attendance_id', 'in', att.ids),
-                ('state', '=', 'validated'),
-            ]))
-        return False
 
-    def _safe_attendance_write(self, att, vals, is_stale_close=False):
-        if not att or not vals:
-            return False
-        if self._is_attendance_locked_by_work_entry(att):
-            if is_stale_close and 'check_out' in vals:
-                self.env.cr.execute(
-                    "UPDATE hr_attendance SET check_out = %s WHERE id IN %s",
-                    (vals['check_out'], tuple(att.ids)),
-                )
-                att.invalidate_recordset(['check_out'])
-            return False
+        write_vals = dict(vals)
+        if 'check_out' in write_vals and write_vals['check_out'] and attendance.check_in:
+            if write_vals['check_out'] < attendance.check_in:
+                if is_stale_close:
+                    write_vals['check_out'] = attendance.check_in
+                else:
+                    _logger.warning(
+                        "Se omitió escritura en hr.attendance %s (empleado %s): check_out %s < check_in %s",
+                        attendance.id,
+                        attendance.employee_id.id,
+                        write_vals['check_out'],
+                        attendance.check_in,
+                    )
+                    return False
+
         try:
             with self.env.cr.savepoint():
-                return att.write(vals)
-        except UserError:
-            if is_stale_close and 'check_out' in vals:
-                self.env.cr.execute(
-                    "UPDATE hr_attendance SET check_out = %s WHERE id IN %s",
-                    (vals['check_out'], tuple(att.ids)),
-                )
-                att.invalidate_recordset(['check_out'])
+                attendance.write(write_vals)
+            return True
+        except Exception as exc:
+            _logger.warning(
+                "Error al actualizar hr.attendance %s (empleado %s, stale_close=%s, vals=%s): %s",
+                attendance.id,
+                attendance.employee_id.id,
+                is_stale_close,
+                write_vals,
+                exc,
+            )
             return False
 
     @api.model
-    def _process_hikvision_punch(self, employee, punch_dt, status):
+    def _process_hikvision_punch(self, employee, punch_dt, status, is_mobile=False, return_outcome=False):
+        """Process one punch onto a single attendance row per shift.
+
+        When return_outcome=True, returns (record, outcome) where outcome is
+        'created', 'updated', or 'skipped'.
+        """
+        def _ret(rec, outcome):
+            return (rec, outcome) if return_outcome else rec
+
         open_att = self.search([
             ('employee_id', '=', employee.id),
             ('check_out', '=', False),
         ], order='check_in desc', limit=1)
 
-        if open_att and (punch_dt - open_att.check_in).total_seconds() > 16 * 3600:
+        if open_att and (punch_dt - open_att.check_in).total_seconds() / 3600.0 > self.MAX_OPEN_SHIFT_HOURS:
             fallback_out = (
                 open_att.comida_in
                 or open_att.comida_out
@@ -637,76 +756,127 @@ class HrAttendance(models.Model):
             covering_closed = self.sudo().search([
                 ('employee_id', '=', employee.id),
                 ('check_out', '!=', False),
-                ('check_in', '<=', punch_dt + timedelta(minutes=5)),
-                ('check_out', '>=', punch_dt - timedelta(hours=2)),
+                ('check_in', '<=', punch_dt + timedelta(minutes=15)),
+                ('check_out', '>=', punch_dt - timedelta(minutes=15)),
             ], order='check_out desc', limit=1)
             if covering_closed:
-                return covering_closed
+                return _ret(covering_closed, 'skipped')
 
         if status == 'checkIn':
             if not open_att:
-                return self.create({
+                vals = {
                     'employee_id': employee.id,
                     'check_in': punch_dt,
-                })
+                }
+                if is_mobile:
+                    vals['mobile_checkin'] = True
+                return _ret(self.create(vals), 'created')
             if open_att.almuerzo_out and not open_att.almuerzo_in and not (open_att.comida_out and not open_att.comida_in):
-                self._safe_attendance_write(open_att, {'almuerzo_in': punch_dt})
+                vals = {'almuerzo_in': punch_dt}
+                if is_mobile:
+                    vals['mobile_almuerzo_in'] = True
+                ok = self._safe_attendance_write(open_att, vals)
+                return _ret(open_att, 'updated' if ok else 'skipped')
             elif open_att.comida_out and not open_att.comida_in:
-                self._safe_attendance_write(open_att, {'comida_in': punch_dt})
-            return open_att
+                vals = {'comida_in': punch_dt}
+                if is_mobile:
+                    vals['mobile_comida_in'] = True
+                ok = self._safe_attendance_write(open_att, vals)
+                return _ret(open_att, 'updated' if ok else 'skipped')
+            return _ret(open_att, 'skipped')
 
         if status == 'breakOut':
+            created = False
             if not open_att:
                 open_att = self.create(self._build_missing_checkin_vals(employee, punch_dt))
+                created = True
             slot = self._classify_break_slot(employee, punch_dt)
+            ok = False
             if slot == 'almuerzo':
                 if not open_att.almuerzo_out:
-                    self._safe_attendance_write(open_att, {'almuerzo_out': punch_dt})
+                    vals = {'almuerzo_out': punch_dt}
+                    if is_mobile:
+                        vals['mobile_almuerzo_out'] = True
+                    ok = self._safe_attendance_write(open_att, vals)
                 elif not open_att.comida_out and punch_dt > (open_att.almuerzo_in or open_att.almuerzo_out):
-                    self._safe_attendance_write(open_att, {'comida_out': punch_dt})
+                    vals = {'comida_out': punch_dt}
+                    if is_mobile:
+                        vals['mobile_comida_out'] = True
+                    ok = self._safe_attendance_write(open_att, vals)
             else:
                 if not open_att.comida_out:
-                    self._safe_attendance_write(open_att, {'comida_out': punch_dt})
+                    vals = {'comida_out': punch_dt}
+                    if is_mobile:
+                        vals['mobile_comida_out'] = True
+                    ok = self._safe_attendance_write(open_att, vals)
                 elif not open_att.almuerzo_out and punch_dt > (open_att.comida_in or open_att.comida_out):
-                    self._safe_attendance_write(open_att, {
+                    ok = self._safe_attendance_write(open_att, {
                         'almuerzo_out': open_att.comida_out,
                         'almuerzo_in': open_att.comida_in,
+                        'mobile_almuerzo_out': open_att.mobile_comida_out,
+                        'mobile_almuerzo_in': open_att.mobile_comida_in,
                         'comida_out': punch_dt,
                         'comida_in': False,
+                        'mobile_comida_out': bool(is_mobile),
+                        'mobile_comida_in': False,
                     })
-            return open_att
+            return _ret(open_att, 'created' if created else ('updated' if ok else 'skipped'))
 
         if status == 'breakIn':
             if not open_att:
-                return self.create(self._build_missing_checkin_vals(employee, punch_dt))
+                return _ret(self.create(self._build_missing_checkin_vals(employee, punch_dt)), 'created')
+            ok = False
             if open_att.almuerzo_out and not open_att.almuerzo_in and not (open_att.comida_out and not open_att.comida_in):
-                self._safe_attendance_write(open_att, {'almuerzo_in': punch_dt})
+                vals = {'almuerzo_in': punch_dt}
+                if is_mobile:
+                    vals['mobile_almuerzo_in'] = True
+                ok = self._safe_attendance_write(open_att, vals)
             elif open_att.comida_out and not open_att.comida_in:
-                self._safe_attendance_write(open_att, {'comida_in': punch_dt})
+                vals = {'comida_in': punch_dt}
+                if is_mobile:
+                    vals['mobile_comida_in'] = True
+                ok = self._safe_attendance_write(open_att, vals)
             else:
                 slot = self._classify_break_slot(employee, punch_dt)
                 if slot == 'almuerzo' and not open_att.almuerzo_in:
-                    self._safe_attendance_write(open_att, {'almuerzo_in': punch_dt})
+                    vals = {'almuerzo_in': punch_dt}
+                    if is_mobile:
+                        vals['mobile_almuerzo_in'] = True
+                    ok = self._safe_attendance_write(open_att, vals)
                 elif not open_att.comida_in:
-                    self._safe_attendance_write(open_att, {'comida_in': punch_dt})
-            return open_att
+                    vals = {'comida_in': punch_dt}
+                    if is_mobile:
+                        vals['mobile_comida_in'] = True
+                    ok = self._safe_attendance_write(open_att, vals)
+            return _ret(open_att, 'updated' if ok else 'skipped')
 
         if status == 'checkOut':
             if open_att:
                 if open_att.wrong_checkout_as_checkin and (punch_dt - open_att.check_in).total_seconds() < 2700:
-                    return open_att
+                    return _ret(open_att, 'skipped')
                 if punch_dt >= open_att.check_in:
-                    self._safe_attendance_write(open_att, {'check_out': punch_dt})
-                return open_att
+                    vals = {'check_out': punch_dt}
+                    if is_mobile:
+                        vals['mobile_checkout'] = True
+                    ok = self._safe_attendance_write(open_att, vals)
+                    return _ret(open_att, 'updated' if ok else 'skipped')
+                return _ret(open_att, 'skipped')
             if self._is_shift_arrival_window(employee, punch_dt):
-                return self.create({
+                vals = {
                     'employee_id': employee.id,
                     'check_in': punch_dt,
                     'wrong_checkout_as_checkin': True,
-                })
+                }
+                if is_mobile:
+                    vals['mobile_checkin'] = True
+                return _ret(self.create(vals), 'created')
             vals = self._build_missing_checkin_vals(employee, punch_dt)
             vals['check_out'] = punch_dt
-            return self.create(vals)
+            if is_mobile:
+                vals['mobile_checkout'] = True
+            return _ret(self.create(vals), 'created')
+
+        return _ret(open_att or self.env['hr.attendance'], 'skipped')
 
 
 class HrLeave(models.Model):
@@ -714,7 +884,11 @@ class HrLeave(models.Model):
 
     def write(self, vals):
         res = super().write(vals)
-        if vals.get('state') == 'validate' and 'hr.attendance' in self.env:
+        should_refresh = (
+            vals.get('state') in ('validate', 'refuse', 'cancel')
+            or any(k in vals for k in ('date_from', 'date_to'))
+        )
+        if should_refresh and 'hr.attendance' in self.env:
             Attendance = self.env['hr.attendance'].sudo()
             for leave in self:
                 if leave.employee_id and leave.date_from and leave.date_to:
@@ -726,13 +900,3 @@ class HrLeave(models.Model):
                     if atts:
                         atts._compute_observaciones()
         return res
-        
-class ResourceCalendarAttendance(models.Model):
-    _inherit = 'resource.calendar.attendance'
-
-    @api.model
-    def get_week_type(self, date):
-        res = super().get_week_type(date)
-        return 1 - int(res)
-
-

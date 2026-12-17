@@ -52,7 +52,7 @@ class ResConfigSettings(models.TransientModel):
             return
 
         if self.enable_hr_approval:
-            all_users = self.env['res.users'].search([])
-            approval_group.write({'users': [(4, user.id) for user in all_users]})
+            internal_users = self.env['res.users'].search([('share', '=', False)])
+            approval_group.sudo().write({'users': [(6, 0, internal_users.ids)]})
         else:
-            approval_group.write({'users': [(5, 0, 0)]})
+            approval_group.sudo().write({'users': [(5, 0, 0)]})
