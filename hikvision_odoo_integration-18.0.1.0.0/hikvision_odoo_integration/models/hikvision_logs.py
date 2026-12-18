@@ -901,7 +901,6 @@ class HrLeave(models.Model):
                         ('check_in', '>=', leave.date_from - timedelta(days=1)),
                         ('check_in', '<=', leave.date_to + timedelta(days=1)),
                     ])
-if atts:
-    with self.env.protecting([Attendance._fields['observaciones']], atts):
-        atts._compute_observaciones()
-    atts.flush_recordset(['observaciones'])
+                    if atts:
+                        atts._compute_observaciones()
+        return res
