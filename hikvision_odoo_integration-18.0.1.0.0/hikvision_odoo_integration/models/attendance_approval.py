@@ -240,9 +240,7 @@ class AttendanceApproval(models.Model):
         )
         if getattr(calendar, 'two_weeks_calendar', False):
             week_type = self._get_calendar_week_type(calendar, target_date)
-            typed_lines = lines.filtered(lambda l: not l.week_type or l.week_type == week_type)
-            if typed_lines:
-                lines = typed_lines
+            lines = lines.filtered(lambda l: not l.week_type or l.week_type == week_type)
 
         if not lines:
             return 0.0

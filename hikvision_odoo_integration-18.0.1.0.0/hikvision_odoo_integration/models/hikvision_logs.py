@@ -217,12 +217,16 @@ class HrAttendance(models.Model):
         if not calendar:
             return self.env['resource.calendar.attendance']
         dow = str(target_date.weekday())
-        lines = calendar.attendance_ids.filtered(lambda l: l.dayofweek == dow)
+        lines = calendar.attendance_ids.filtered(
+            lambda l: (
+                not l.display_type
+                and l.hour_to > l.hour_from
+                and l.dayofweek == dow
+            )
+        )
         if getattr(calendar, 'two_weeks_calendar', False):
             week_type = self._hik_get_week_type(calendar, target_date)
-            typed_lines = lines.filtered(lambda l: not l.week_type or l.week_type == week_type)
-            if typed_lines:
-                lines = typed_lines
+            lines = lines.filtered(lambda l: not l.week_type or l.week_type == week_type)
         return lines
 
     def _get_scheduled_shift_info(self, employee, ref_dt_utc):
