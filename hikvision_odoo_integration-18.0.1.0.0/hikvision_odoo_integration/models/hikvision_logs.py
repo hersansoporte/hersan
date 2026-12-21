@@ -538,8 +538,23 @@ class HrAttendance(models.Model):
                 if com_mins > allowed_com:
                     notes.append(f"Regresó tarde de la comida ({com_mins} min / {allowed_com} min)")
 
-            if attendance.check_out and attendance.check_out <= attendance.check_in:
-                notes.append("Sin checada de salida (cerrado con hora de entrada)")
+            stale_close_label = False
+            if attendance.check_out:
+                if attendance.check_out <= attendance.check_in:
+                    stale_close_label = 'hora de entrada'
+                else:
+                    for fname, label in (
+                        ('comida_in', 'regreso de comida'),
+                        ('comida_out', 'salida a comida'),
+                        ('almuerzo_in', 'regreso de almuerzo'),
+                        ('almuerzo_out', 'salida a almuerzo'),
+                    ):
+                        if attendance[fname] and attendance.check_out == attendance[fname]:
+                            stale_close_label = label
+                            break
+
+            if stale_close_label:
+                notes.append(f"Sin checada de salida (cerrado con {stale_close_label})")
                 if afternoon_leave:
                     lv_s = pytz.UTC.localize(afternoon_leave.date_from).astimezone(local_tz).strftime('%H:%M')
                     lv_e = pytz.UTC.localize(afternoon_leave.date_to).astimezone(local_tz).strftime('%H:%M')
