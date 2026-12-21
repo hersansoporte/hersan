@@ -70,6 +70,7 @@ class HikvisionLogs(models.Model):
 class HrAttendance(models.Model):
     _inherit = 'hr.attendance'
 
+    LATE_GRACE_MINUTES = 5
     EXIT_GRACE_MINUTES = 10
     MAX_OPEN_SHIFT_HOURS = 16.0
 
@@ -496,7 +497,9 @@ class HrAttendance(models.Model):
                 late_suffix = ""
                 if sched['start_utc'] and not attendance.excepcion_autorizada and not morning_leave:
                     local_sched_in = pytz.UTC.localize(sched['start_utc']).astimezone(local_tz)
-                    if local_first.replace(second=0, microsecond=0) > local_sched_in.replace(second=0, microsecond=0):
+                    first_cmp = local_first.replace(second=0, microsecond=0)
+                    sched_in_cmp = local_sched_in.replace(second=0, microsecond=0)
+                    if int((first_cmp - sched_in_cmp).total_seconds() // 60) > attendance.LATE_GRACE_MINUTES:
                         late_suffix = " - Llegó tarde"
                 notes.append(
                     f"Sin checada de entrada (llegada detectada {local_first.strftime('%H:%M')}, "
@@ -506,13 +509,13 @@ class HrAttendance(models.Model):
                 local_sched_in = pytz.UTC.localize(sched['start_utc']).astimezone(local_tz)
                 in_cmp = local_in.replace(second=0, microsecond=0)
                 sched_in_cmp = local_sched_in.replace(second=0, microsecond=0)
-                if in_cmp > sched_in_cmp:
+                late_mins = int((in_cmp - sched_in_cmp).total_seconds() // 60)
+                if late_mins > 0:
                     if morning_leave:
                         lv_s = pytz.UTC.localize(morning_leave.date_from).astimezone(local_tz).strftime('%H:%M')
                         lv_e = pytz.UTC.localize(morning_leave.date_to).astimezone(local_tz).strftime('%H:%M')
                         notes.append(f"Entrada autorizada: {morning_leave.holiday_status_id.name} ({lv_s} - {lv_e})")
-                    elif not attendance.excepcion_autorizada:
-                        late_mins = int((in_cmp - sched_in_cmp).total_seconds() // 60)
+                    elif not attendance.excepcion_autorizada and late_mins > attendance.LATE_GRACE_MINUTES:
                         notes.append(f"Llegó tarde ({local_in.strftime('%H:%M')}, +{late_mins} min)")
 
             if (
@@ -535,7 +538,13 @@ class HrAttendance(models.Model):
                 if com_mins > allowed_com:
                     notes.append(f"Regresó tarde de la comida ({com_mins} min / {allowed_com} min)")
 
-            if attendance.check_out and sched['end_utc']:
+            if attendance.check_out and attendance.check_out <= attendance.check_in:
+                notes.append("Sin checada de salida (cerrado con hora de entrada)")
+                if afternoon_leave:
+                    lv_s = pytz.UTC.localize(afternoon_leave.date_from).astimezone(local_tz).strftime('%H:%M')
+                    lv_e = pytz.UTC.localize(afternoon_leave.date_to).astimezone(local_tz).strftime('%H:%M')
+                    notes.append(f"Permiso aprobado: {afternoon_leave.holiday_status_id.name} ({lv_s} - {lv_e})")
+            elif attendance.check_out and sched['end_utc']:
                 local_out = pytz.UTC.localize(attendance.check_out).astimezone(local_tz)
                 local_sched_out = pytz.UTC.localize(sched['end_utc']).astimezone(local_tz)
                 out_cmp = local_out.replace(second=0, microsecond=0)
@@ -548,8 +557,6 @@ class HrAttendance(models.Model):
                         notes.append(f"Salida autorizada: {afternoon_leave.holiday_status_id.name} ({lv_s} - {lv_e})")
                     elif not attendance.excepcion_autorizada:
                         notes.append(f"Salió temprano ({local_out.strftime('%H:%M')}, {abs(diff_out_mins)} min antes)")
-                elif diff_out_mins > attendance.EXIT_GRACE_MINUTES:
-                    notes.append(f"Se fue tarde ({local_out.strftime('%H:%M')}, +{diff_out_mins} min)")
             elif afternoon_leave:
                 lv_s = pytz.UTC.localize(afternoon_leave.date_from).astimezone(local_tz).strftime('%H:%M')
                 lv_e = pytz.UTC.localize(afternoon_leave.date_to).astimezone(local_tz).strftime('%H:%M')
@@ -744,13 +751,7 @@ class HrAttendance(models.Model):
         ], order='check_in desc', limit=1)
 
         if open_att and (punch_dt - open_att.check_in).total_seconds() / 3600.0 > self.MAX_OPEN_SHIFT_HOURS:
-            fallback_out = (
-                open_att.comida_in
-                or open_att.comida_out
-                or open_att.almuerzo_in
-                or open_att.almuerzo_out
-                or open_att.check_in
-            )
+            fallback_out = open_att._get_stale_fallback_checkout()
             self._safe_attendance_write(open_att, {'check_out': fallback_out}, is_stale_close=True)
             open_att = self.env['hr.attendance']
 
@@ -881,6 +882,52 @@ class HrAttendance(models.Model):
             return _ret(self.create(vals), 'created')
 
         return _ret(open_att or self.env['hr.attendance'], 'skipped')
+
+
+    def _get_stale_fallback_checkout(self):
+        """Return last verified punch for stale open-shift closure (never credits future hours)."""
+        self.ensure_one()
+        return (
+            self.comida_in
+            or self.comida_out
+            or self.almuerzo_in
+            or self.almuerzo_out
+            or self.check_in
+        )
+
+    @api.model
+    def _cron_close_stale_attendances(self, max_open_hours=None):
+        """Versioned replacement for DB server action 1393 (cron 82)."""
+        hours = self.MAX_OPEN_SHIFT_HOURS if max_open_hours is None else float(max_open_hours)
+        cutoff = fields.Datetime.now() - timedelta(hours=hours)
+        open_atts = self.sudo().search([
+            ('check_out', '=', False),
+            ('check_in', '<=', cutoff),
+        ], order='check_in asc')
+        if not open_atts:
+            return 0
+
+        locked_ids = set()
+        if 'hr.work.entry' in self.env and 'attendance_id' in self.env['hr.work.entry']._fields:
+            locked_ids = set(
+                self.env['hr.work.entry'].sudo().search([
+                    ('attendance_id', 'in', open_atts.ids),
+                    ('state', '=', 'validated'),
+                ]).mapped('attendance_id').ids
+            )
+
+        closed_count = 0
+        for att in open_atts:
+            if att.id in locked_ids:
+                continue
+            fallback_out = att._get_stale_fallback_checkout()
+            if self._safe_attendance_write(att, {'check_out': fallback_out}, is_stale_close=True):
+                closed_count += 1
+        _logger.info(
+            "Hikvision stale close: %s closed (cutoff=%s, skipped_locked=%s).",
+            closed_count, cutoff, len(locked_ids),
+        )
+        return closed_count
 
 
 class HrLeave(models.Model):
