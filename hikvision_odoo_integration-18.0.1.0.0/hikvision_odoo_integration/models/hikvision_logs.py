@@ -79,7 +79,7 @@ class HrAttendance(models.Model):
     comida_out = fields.Datetime(string='Salida Comida', readonly=True)
     comida_in = fields.Datetime(string='Regreso Comida', readonly=True)
     auto_closed_checkout = fields.Boolean(
-        string='Cierre autom\u00e1tico de salida',
+        string='Cierre automático de salida',
         readonly=True,
         default=False,
     )
@@ -184,14 +184,14 @@ class HrAttendance(models.Model):
         """Return '0' or '1' for 2-week rotating calendars without altering global Odoo parity.
 
         Controlled by ir.config_parameter 'hikvision_odoo_integration.invert_two_weeks_parity'
-        (defaults to 'True' to preserve HERSAN Turno 1/2/3/4 rotation).
+        (defaults to 'False' to match HERSAN production Turno 1/2 rotation).
         """
         if not calendar or not getattr(calendar, 'two_weeks_calendar', False):
             return False
         raw_week = int(self.env['resource.calendar.attendance'].get_week_type(target_date))
         invert = str(
             self.env['ir.config_parameter'].sudo().get_param(
-                'hikvision_odoo_integration.invert_two_weeks_parity', 'True'
+                'hikvision_odoo_integration.invert_two_weeks_parity', 'False'
             )
         ).lower() in ('true', '1', 'yes')
         return str(1 - raw_week if invert else raw_week)
@@ -235,6 +235,18 @@ class HrAttendance(models.Model):
             lines = lines.filtered(lambda l: not l.week_type or l.week_type == week_type)
         return lines
 
+    def _calendar_has_overnight_shift(self, calendar):
+        """Return True if the calendar defines any shift crossing midnight."""
+        if not calendar:
+            return False
+        return bool(calendar.attendance_ids.filtered(
+            lambda l: (
+                not l.display_type
+                and l.hour_to > l.hour_from
+                and (l.hour_to >= 23.0 or l.hour_from < 4.0)
+            )
+        ))
+
     def _get_scheduled_shift_info(self, employee, ref_dt_utc):
         """Return dict with scheduled start_utc, end_utc, almuerzo_mins, comida_mins for the shift."""
         info = {
@@ -250,42 +262,69 @@ class HrAttendance(models.Model):
         local_tz = self._get_employee_local_tz(employee)
         local_dt = pytz.UTC.localize(ref_dt_utc).astimezone(local_tz)
         punch_hour = local_dt.hour + local_dt.minute / 60.0 + local_dt.second / 3600.0
+        today = local_dt.date()
 
-        is_night = punch_hour >= 18.0 or punch_hour < 6.5
-        if is_night:
-            shift_date = local_dt.date() if punch_hour >= 18.0 else (local_dt.date() - timedelta(days=1))
-            next_date = shift_date + timedelta(days=1)
-            evening_lines = self._get_calendar_day_lines(calendar, shift_date)
-            morning_lines = self._get_calendar_day_lines(calendar, next_date)
+        night_shift_date = today if punch_hour >= 12.0 else (today - timedelta(days=1))
+        night_next_date = night_shift_date + timedelta(days=1)
+        evening_lines = self._get_calendar_day_lines(calendar, night_shift_date)
+        morning_lines = self._get_calendar_day_lines(calendar, night_next_date)
+        evening_work = evening_lines.filtered(
+            lambda l: l.day_period != 'lunch' and l.hour_from >= 17.0 and l.hour_to >= 23.0
+        )
+        morning_work = morning_lines.filtered(
+            lambda l: l.day_period != 'lunch' and l.hour_from < 4.0 and l.hour_to <= 12.0
+        )
 
-            evening_work = evening_lines.filtered(lambda l: l.day_period != 'lunch' and l.hour_from >= 17.0)
-            morning_work = morning_lines.filtered(lambda l: l.day_period != 'lunch' and l.hour_to <= 12.0)
+        use_night = False
+        if evening_work and morning_work:
+            night_start = min(evening_work.mapped('hour_from'))
+            night_end = max(morning_work.mapped('hour_to'))
+            if punch_hour >= 12.0 and punch_hour >= (night_start - 2.5):
+                use_night = True
+            elif punch_hour < 12.0 and punch_hour <= (night_end + 2.5):
+                use_night = True
 
-            if evening_work:
-                start_hour = min(evening_work.mapped('hour_from'))
-                info['start_utc'] = self._float_hour_to_naive_utc(shift_date, start_hour, local_tz)
-            if morning_work:
-                end_hour = max(morning_work.mapped('hour_to'))
-                info['end_utc'] = self._float_hour_to_naive_utc(next_date, end_hour, local_tz)
+        if use_night:
+            start_hour = min(evening_work.mapped('hour_from'))
+            end_hour = max(morning_work.mapped('hour_to'))
+            info['start_utc'] = self._float_hour_to_naive_utc(night_shift_date, start_hour, local_tz)
+            info['end_utc'] = self._float_hour_to_naive_utc(night_next_date, end_hour, local_tz)
 
             night_lunch = (
                 evening_lines.filtered(lambda l: l.day_period == 'lunch' and l.hour_from >= 18.0)
-                | morning_lines.filtered(lambda l: l.day_period == 'lunch' and l.hour_to <= 12.0)
+                | morning_lines.filtered(
+                    lambda l: l.day_period == 'lunch' and l.hour_from < 4.0 and l.hour_to <= 12.0
+                )
             )
             if night_lunch:
                 info['comida_mins'] = int(round(sum((l.hour_to - l.hour_from) * 60.0 for l in night_lunch)))
             return info
 
-        shift_date = local_dt.date()
-        day_lines = self._get_calendar_day_lines(calendar, shift_date)
-        work_lines = day_lines.filtered(lambda l: l.day_period != 'lunch')
-        lunch_lines = day_lines.filtered(lambda l: l.day_period == 'lunch')
+        day_lines = self._get_calendar_day_lines(calendar, today)
+        prev_lines = self._get_calendar_day_lines(calendar, today - timedelta(days=1))
+        has_prev_evening = bool(prev_lines.filtered(
+            lambda l: l.day_period != 'lunch' and l.hour_from >= 17.0 and l.hour_to >= 23.0
+        ))
+        work_lines = day_lines.filtered(
+            lambda l: (
+                l.day_period != 'lunch'
+                and not (l.hour_from >= 17.0 and l.hour_to >= 23.0)
+                and not (has_prev_evening and l.hour_from < 4.0)
+            )
+        )
+        lunch_lines = day_lines.filtered(
+            lambda l: (
+                l.day_period == 'lunch'
+                and not (l.hour_from >= 18.0 and l.hour_to >= 23.0)
+                and not (has_prev_evening and l.hour_from < 4.0)
+            )
+        )
 
         if work_lines:
             start_hour = min(work_lines.mapped('hour_from'))
             end_hour = max(work_lines.mapped('hour_to'))
-            info['start_utc'] = self._float_hour_to_naive_utc(shift_date, start_hour, local_tz)
-            info['end_utc'] = self._float_hour_to_naive_utc(shift_date, end_hour, local_tz)
+            info['start_utc'] = self._float_hour_to_naive_utc(today, start_hour, local_tz)
+            info['end_utc'] = self._float_hour_to_naive_utc(today, end_hour, local_tz)
 
         if lunch_lines:
             almuerzo_slots = lunch_lines.filtered(
@@ -309,15 +348,27 @@ class HrAttendance(models.Model):
         local_tz = self._get_employee_local_tz(employee)
         local_dt = pytz.UTC.localize(punch_dt).astimezone(local_tz)
         punch_hour = local_dt.hour + local_dt.minute / 60.0
-        return (5.0 <= punch_hour <= 10.5) or (17.5 <= punch_hour <= 20.5)
+        if 5.0 <= punch_hour <= 10.5:
+            return True
+        calendar = self._hik_get_employee_calendar(employee)
+        return self._calendar_has_overnight_shift(calendar) and (17.5 <= punch_hour <= 20.5)
 
     def _resolve_unlabeled_status(self, employee, open_att, punch_dt, raw_status):
         """Normalize overtimeIn/overtimeOut/duplicate/mobilePunch into standard attendance events."""
+        code_map = {
+            '0': 'checkIn',
+            '1': 'checkOut',
+            '2': 'breakOut',
+            '3': 'breakIn',
+            '4': 'overtimeIn',
+            '5': 'overtimeOut',
+        }
         status = (raw_status or '').strip()
+        status = code_map.get(status, status)
         if status in ('checkIn', 'breakOut', 'breakIn', 'checkOut'):
             return status
 
-        if status in ('overtimeOut', '5'):
+        if status == 'overtimeOut':
             return 'checkOut'
 
         if not open_att:
@@ -340,6 +391,28 @@ class HrAttendance(models.Model):
             return 'checkOut'
 
         return 'breakOut'
+
+    def _is_valid_break_return(self, open_att, slot, punch_dt):
+        """Reject out-of-order punches or double-taps that would invert break durations."""
+        if not open_att.check_in or punch_dt <= open_att.check_in:
+            return False
+        out_dt = open_att.almuerzo_out if slot == 'almuerzo' else open_att.comida_out
+        if out_dt:
+            return punch_dt >= out_dt + timedelta(seconds=60)
+        return punch_dt >= open_att.check_in + timedelta(minutes=15)
+
+    def _should_stale_close_before_punch(self, employee, open_att, punch_dt, raw_status):
+        """Close an old forgotten open shift before processing a newer checkIn or >16h punch."""
+        if not open_att or not open_att.check_in or punch_dt <= open_att.check_in:
+            return False
+        elapsed_hours = (punch_dt - open_att.check_in).total_seconds() / 3600.0
+        if elapsed_hours > self.MAX_OPEN_SHIFT_HOURS:
+            return True
+        if (raw_status or '').strip() in ('checkIn', '0'):
+            sched_open = self._get_scheduled_shift_info(employee, open_att.check_in)
+            if sched_open['end_utc'] and punch_dt > sched_open['end_utc'] + timedelta(hours=3):
+                return True
+        return False
 
     def _get_attendance_duration_seconds(self):
         """Return (break_seconds, worked_seconds, total_seconds) using actual punches."""
@@ -559,7 +632,7 @@ class HrAttendance(models.Model):
                             stale_close_note = f"Sin checada de salida (cerrado con {label})"
                             break
                     if not stale_close_note and attendance.auto_closed_checkout:
-                        stale_close_note = "Sin checada de salida (cerrado autom\u00e1tico con fin de turno)"
+                        stale_close_note = "Sin checada de salida (cerrado automático con fin de turno)"
 
             if stale_close_note:
                 notes.append(stale_close_note)
@@ -679,14 +752,20 @@ class HrAttendance(models.Model):
         local_dt = pytz.UTC.localize(punch_dt_utc).astimezone(local_tz)
         punch_hour = local_dt.hour + local_dt.minute / 60.0 + local_dt.second / 3600.0
 
-        if punch_hour >= 19.0 or punch_hour < 6.5:
+        calendar = self._hik_get_employee_calendar(employee)
+        if (
+            (self._calendar_has_overnight_shift(calendar) and (punch_hour >= 19.0 or punch_hour < 6.5))
+            or punch_hour >= 19.5
+            or punch_hour < 5.5
+        ):
             return 'comida'
 
-        calendar = self._hik_get_employee_calendar(employee)
         day_lines = self._get_calendar_day_lines(calendar, local_dt.date())
         day_lunch = day_lines.filtered(lambda l: l.day_period == 'lunch')
         if not day_lunch and calendar:
-            day_lunch = calendar.attendance_ids.filtered(lambda l: l.day_period == 'lunch')
+            day_lunch = calendar.attendance_ids.filtered(
+                lambda l: not l.display_type and l.hour_to > l.hour_from and l.day_period == 'lunch'
+            )
         daytime_breaks = day_lunch.filtered(lambda l: 6.5 <= l.hour_from < 19.0)
 
         if daytime_breaks:
@@ -778,10 +857,15 @@ class HrAttendance(models.Model):
             ('check_out', '=', False),
         ], order='check_in desc', limit=1)
 
-        if open_att and (punch_dt - open_att.check_in).total_seconds() / 3600.0 > self.MAX_OPEN_SHIFT_HOURS:
+        if open_att and self._should_stale_close_before_punch(employee, open_att, punch_dt, status):
             fallback_out = open_att._get_stale_fallback_checkout(upper_bound_utc=punch_dt - timedelta(seconds=1))
-            self._safe_attendance_write(open_att, {'check_out': fallback_out}, is_stale_close=True)
-            open_att = self.env['hr.attendance']
+            if self._safe_attendance_write(open_att, {'check_out': fallback_out}, is_stale_close=True):
+                open_att = self.env['hr.attendance']
+            else:
+                return _ret(open_att, 'skipped')
+
+        if open_att and punch_dt < open_att.check_in:
+            return _ret(open_att, 'skipped')
 
         status = self._resolve_unlabeled_status(employee, open_att, punch_dt, status)
 
@@ -805,12 +889,16 @@ class HrAttendance(models.Model):
                     vals['mobile_checkin'] = True
                 return _ret(self.create(vals), 'created')
             if open_att.almuerzo_out and not open_att.almuerzo_in and not (open_att.comida_out and not open_att.comida_in):
+                if not self._is_valid_break_return(open_att, 'almuerzo', punch_dt):
+                    return _ret(open_att, 'skipped')
                 vals = {'almuerzo_in': punch_dt}
                 if is_mobile:
                     vals['mobile_almuerzo_in'] = True
                 ok = self._safe_attendance_write(open_att, vals)
                 return _ret(open_att, 'updated' if ok else 'skipped')
             elif open_att.comida_out and not open_att.comida_in:
+                if not self._is_valid_break_return(open_att, 'comida', punch_dt):
+                    return _ret(open_att, 'skipped')
                 vals = {'comida_in': punch_dt}
                 if is_mobile:
                     vals['mobile_comida_in'] = True
@@ -823,6 +911,8 @@ class HrAttendance(models.Model):
             if not open_att:
                 open_att = self.create(self._build_missing_checkin_vals(employee, punch_dt))
                 created = True
+            elif punch_dt < open_att.check_in + timedelta(minutes=2):
+                return _ret(open_att, 'skipped')
             slot = self._classify_break_slot(employee, punch_dt)
             ok = False
             if slot == 'almuerzo':
@@ -860,11 +950,15 @@ class HrAttendance(models.Model):
                 return _ret(self.create(self._build_missing_checkin_vals(employee, punch_dt)), 'created')
             ok = False
             if open_att.almuerzo_out and not open_att.almuerzo_in and not (open_att.comida_out and not open_att.comida_in):
+                if not self._is_valid_break_return(open_att, 'almuerzo', punch_dt):
+                    return _ret(open_att, 'skipped')
                 vals = {'almuerzo_in': punch_dt}
                 if is_mobile:
                     vals['mobile_almuerzo_in'] = True
                 ok = self._safe_attendance_write(open_att, vals)
             elif open_att.comida_out and not open_att.comida_in:
+                if not self._is_valid_break_return(open_att, 'comida', punch_dt):
+                    return _ret(open_att, 'skipped')
                 vals = {'comida_in': punch_dt}
                 if is_mobile:
                     vals['mobile_comida_in'] = True
@@ -872,11 +966,15 @@ class HrAttendance(models.Model):
             else:
                 slot = self._classify_break_slot(employee, punch_dt)
                 if slot == 'almuerzo' and not open_att.almuerzo_in:
+                    if not self._is_valid_break_return(open_att, 'almuerzo', punch_dt):
+                        return _ret(open_att, 'skipped')
                     vals = {'almuerzo_in': punch_dt}
                     if is_mobile:
                         vals['mobile_almuerzo_in'] = True
                     ok = self._safe_attendance_write(open_att, vals)
-                elif not open_att.comida_in:
+                elif slot == 'comida' and not open_att.comida_in:
+                    if not self._is_valid_break_return(open_att, 'comida', punch_dt):
+                        return _ret(open_att, 'skipped')
                     vals = {'comida_in': punch_dt}
                     if is_mobile:
                         vals['mobile_comida_in'] = True
@@ -885,7 +983,10 @@ class HrAttendance(models.Model):
 
         if status == 'checkOut':
             if open_att:
-                if open_att.wrong_checkout_as_checkin and (punch_dt - open_att.check_in).total_seconds() < 2700:
+                elapsed_secs = (punch_dt - open_att.check_in).total_seconds()
+                if elapsed_secs < 180:
+                    return _ret(open_att, 'skipped')
+                if open_att.wrong_checkout_as_checkin and elapsed_secs < 2700:
                     return _ret(open_att, 'skipped')
                 if punch_dt >= open_att.check_in:
                     vals = {'check_out': punch_dt}
@@ -910,7 +1011,6 @@ class HrAttendance(models.Model):
             return _ret(self.create(vals), 'created')
 
         return _ret(open_att or self.env['hr.attendance'], 'skipped')
-
 
     def _get_stale_fallback_checkout(self, upper_bound_utc=None):
         """Return scheduled shift end for stale open-shift closure (capped to avoid overlaps)."""
@@ -940,11 +1040,13 @@ class HrAttendance(models.Model):
 
         bound = upper_bound_utc
         if self.employee_id:
-            next_att = self.sudo().search([
+            domain = [
                 ('employee_id', '=', self.employee_id.id),
-                ('id', '!=', self.id),
                 ('check_in', '>', self.check_in),
-            ], order='check_in asc', limit=1)
+            ]
+            if isinstance(self.id, int):
+                domain.append(('id', '!=', self.id))
+            next_att = self.sudo().search(domain, order='check_in asc', limit=1)
             if next_att:
                 next_bound = next_att.check_in - timedelta(seconds=1)
                 bound = min(bound, next_bound) if bound else next_bound

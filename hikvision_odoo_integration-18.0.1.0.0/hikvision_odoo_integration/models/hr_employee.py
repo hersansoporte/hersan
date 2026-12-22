@@ -69,7 +69,8 @@ class HrEmployee(models.Model):
     def _compute_daily_attendance_ids(self):
         """Get attendance records for selected date in employee local timezone."""
         for employee in self:
-            if not isinstance(employee.id, int):
+            emp_id = employee.id if isinstance(employee.id, int) else employee._origin.id
+            if not emp_id:
                 employee.daily_attendance_ids = self.env['hr.attendance']
                 continue
             target_date = employee.attendance_date or fields.Date.context_today(employee)
@@ -82,17 +83,12 @@ class HrEmployee(models.Model):
             ).astimezone(pytz.UTC).replace(tzinfo=None)
 
             employee.daily_attendance_ids = self.env['hr.attendance'].search([
-                ('employee_id', '=', employee.id),
+                ('employee_id', '=', emp_id),
                 ('check_in', '>=', start_utc),
                 ('check_in', '<=', end_utc),
             ], order='check_in asc')
 
-    @api.depends(
-        'attendance_date',
-        'daily_attendance_ids',
-        'daily_attendance_ids.worked_hours',
-        'daily_attendance_ids.hik_worked_hours',
-    )
+    @api.depends('attendance_date')
     def _compute_total_attendance_hours(self):
         """Calculate total net hours worked on selected date."""
         for employee in self:
@@ -105,10 +101,11 @@ class HrEmployee(models.Model):
     def _compute_pending_approval_count(self):
         """Count pending attendance approval requests."""
         for employee in self:
-            if not isinstance(employee.id, int):
+            emp_id = employee.id if isinstance(employee.id, int) else employee._origin.id
+            if not emp_id:
                 employee.pending_approval_count = 0
                 continue
             employee.pending_approval_count = self.env['attendance.approval'].search_count([
-                ('employee_id', '=', employee.id),
+                ('employee_id', '=', emp_id),
                 ('state', '=', 'submitted'),
             ])
