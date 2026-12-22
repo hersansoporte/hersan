@@ -10,7 +10,7 @@
 #    GENERAL PUBLIC LICENSE (AGPL v3), Version 3.
 #
 ################################################################################
-from datetime import date, datetime, time as dt_time
+from datetime import date, datetime, time as dt_time, timedelta
 import logging
 
 import pytz
@@ -55,11 +55,7 @@ class AttendanceApproval(models.Model):
 
     minimum_hours = fields.Float(
         string='Minimum Hours',
-        default=lambda self: float(
-            self.env['ir.config_parameter'].sudo().get_param(
-                'hikvision_odoo_integration.minimum_working_hours', '8.0'
-            )
-        ),
+        default=lambda self: self._get_default_minimum_hours(),
         readonly=True,
         help="Minimum required working hours configured in system settings."
     )
@@ -107,6 +103,15 @@ class AttendanceApproval(models.Model):
             if not record.date:
                 raise ValidationError(_('The date field cannot be empty.'))
 
+    def _get_default_minimum_hours(self):
+        raw_val = self.env['ir.config_parameter'].sudo().get_param(
+            'hikvision_odoo_integration.minimum_working_hours', '8.0'
+        )
+        try:
+            return float(raw_val)
+        except (ValueError, TypeError):
+            return 8.0
+
     def _get_employee_calendar(self, employee):
         contract = getattr(employee, 'contract_id', False)
         return (contract and contract.resource_calendar_id) or employee.resource_calendar_id
@@ -118,7 +123,7 @@ class AttendanceApproval(models.Model):
         raw_week = int(self.env['resource.calendar.attendance'].get_week_type(target_date))
         invert = str(
             self.env['ir.config_parameter'].sudo().get_param(
-                'hikvision_odoo_integration.invert_two_weeks_parity', 'True'
+                'hikvision_odoo_integration.invert_two_weeks_parity', 'False'
             )
         ).lower() in ('true', '1', 'yes')
         return str(1 - raw_week if invert else raw_week)
@@ -162,10 +167,13 @@ class AttendanceApproval(models.Model):
     def action_submit(self):
         """Submit attendance approval request to HR managers."""
         self.ensure_one()
+        if self.state != 'draft':
+            raise UserError(_('Only draft requests can be submitted.'))
         if not self.reason:
             raise UserError(_('Please provide a reason before submitting.'))
         self.write({'state': 'submitted'})
-        hr_managers = self.env.ref('hr.group_hr_manager').users
+        hr_group = self.env.ref('hr.group_hr_manager', raise_if_not_found=False)
+        hr_managers = hr_group.users if hr_group else self.env['res.users']
         for manager in hr_managers:
             self.activity_schedule(
                 'mail.mail_activity_data_todo',
@@ -178,7 +186,7 @@ class AttendanceApproval(models.Model):
     def action_approve(self):
         """Approve attendance request (HR managers only)."""
         self.ensure_one()
-        if self.env.user not in self.env.ref('hr.group_hr_manager').users:
+        if not self.env.user.has_group('hr.group_hr_manager'):
             raise AccessError(_('Only HR managers can approve attendance requests.'))
 
         self.write({'state': 'approved'})
@@ -188,7 +196,7 @@ class AttendanceApproval(models.Model):
     def action_reject(self):
         """Open rejection wizard (HR managers only)."""
         self.ensure_one()
-        if self.env.user not in self.env.ref('hr.group_hr_manager').users:
+        if not self.env.user.has_group('hr.group_hr_manager'):
             raise AccessError(_('Only HR managers can reject attendance requests.'))
 
         return {
@@ -229,22 +237,46 @@ class AttendanceApproval(models.Model):
             template.send_mail(self.id, force_send=True)
 
     def _get_expected_daily_hours(self, employee, target_date, fallback_hours):
-        """Return expected working hours for target_date from employee's calendar, or fallback_hours."""
+        """Return expected working hours for target_date (handling overnight shifts cleanly)."""
         calendar = self._get_employee_calendar(employee)
         if not calendar or not calendar.attendance_ids:
             return fallback_hours
 
-        dow = str(target_date.weekday())
-        lines = calendar.attendance_ids.filtered(
-            lambda l: l.dayofweek == dow and l.day_period != 'lunch' and l.hour_to > l.hour_from
-        )
-        if getattr(calendar, 'two_weeks_calendar', False):
-            week_type = self._get_calendar_week_type(calendar, target_date)
-            lines = lines.filtered(lambda l: not l.week_type or l.week_type == week_type)
+        def _day_lines(d):
+            dow = str(d.weekday())
+            ls = calendar.attendance_ids.filtered(
+                lambda l: not l.display_type and l.dayofweek == dow and l.hour_to > l.hour_from
+            )
+            if getattr(calendar, 'two_weeks_calendar', False):
+                wt = self._get_calendar_week_type(calendar, d)
+                ls = ls.filtered(lambda l: not l.week_type or l.week_type == wt)
+            return ls
 
-        if not lines:
+        today_lines = _day_lines(target_date)
+        evening_work = today_lines.filtered(
+            lambda l: l.day_period != 'lunch' and l.hour_from >= 17.0 and l.hour_to >= 23.0
+        )
+        next_morning_work = _day_lines(target_date + timedelta(days=1)).filtered(
+            lambda l: l.day_period != 'lunch' and l.hour_from < 4.0 and l.hour_to <= 12.0
+        )
+        if evening_work and next_morning_work:
+            return sum((l.hour_to - l.hour_from) for l in evening_work) + sum(
+                (l.hour_to - l.hour_from) for l in next_morning_work
+            )
+
+        prev_evening = _day_lines(target_date - timedelta(days=1)).filtered(
+            lambda l: l.day_period != 'lunch' and l.hour_from >= 17.0 and l.hour_to >= 23.0
+        )
+        work_lines = today_lines.filtered(
+            lambda l: (
+                l.day_period != 'lunch'
+                and not (l.hour_from >= 17.0 and l.hour_to >= 23.0)
+                and not (prev_evening and l.hour_from < 4.0)
+            )
+        )
+        if not work_lines:
             return 0.0
-        return sum((l.hour_to - l.hour_from) for l in lines)
+        return sum((l.hour_to - l.hour_from) for l in work_lines)
 
     @api.model
     def cron_check_attendance_approvals(self):
@@ -256,12 +288,7 @@ class AttendanceApproval(models.Model):
         if not enable_hr_approval:
             return False
 
-        try:
-            default_min_hours = float(
-                params.get_param('hikvision_odoo_integration.minimum_working_hours', '8.0')
-            )
-        except (ValueError, TypeError):
-            default_min_hours = 8.0
+        default_min_hours = self._get_default_minimum_hours()
 
         tz_name = self.env.user.tz or 'America/Mexico_City'
         try:
@@ -308,10 +335,10 @@ class AttendanceApproval(models.Model):
         return True
 
     def _send_notification_later(self, force_send=False):
-        """Queue or send shortfall notification email once per approval request."""
+        """Queue or send shortfall notification email once per draft approval request."""
         self.ensure_one()
         if self.state != 'draft':
-            self.write({'state': 'draft'})
+            return False
         if self.notification_sent or not self.employee_id.work_email:
             return False
 
@@ -339,6 +366,7 @@ class AttendanceApproval(models.Model):
         ])
         queued_any = False
         for approval in approvals:
+            approval._compute_total_hours()
             if approval.total_hours < approval.minimum_hours and approval.employee_id.work_email:
                 existing_mail = self.env['mail.mail'].sudo().search([
                     ('model', '=', 'attendance.approval'),
@@ -351,6 +379,10 @@ class AttendanceApproval(models.Model):
                 if approval._send_notification_later(force_send=False):
                     queued_any = True
 
-        if queued_any:
+        has_outgoing = bool(self.env['mail.mail'].sudo().search_count([
+            ('model', '=', 'attendance.approval'),
+            ('state', '=', 'outgoing'),
+        ], limit=1))
+        if queued_any or has_outgoing:
             self.env['mail.mail'].sudo().process_email_queue()
         return True

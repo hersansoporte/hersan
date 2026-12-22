@@ -165,7 +165,7 @@ class HikvisionDevice(models.Model):
         raw_week = int(self.env['resource.calendar.attendance'].get_week_type(target_date))
         invert = str(
             self.env['ir.config_parameter'].sudo().get_param(
-                'hikvision_odoo_integration.invert_two_weeks_parity', 'True'
+                'hikvision_odoo_integration.invert_two_weeks_parity', 'False'
             )
         ).lower() in ('true', '1', 'yes')
         return str(1 - raw_week if invert else raw_week)
@@ -187,67 +187,10 @@ class HikvisionDevice(models.Model):
         return local_tz.localize(naive_dt)
 
     def _get_scheduled_checkout_for_checkin(self, employee, checkin_utc, new_checkin_utc, local_tz):
-        """Compute the expected shift end in UTC from the employee's resource.calendar."""
-        checkin_local = pytz.UTC.localize(checkin_utc).astimezone(local_tz)
-        checkin_date = checkin_local.date()
-        checkin_hour = checkin_local.hour + checkin_local.minute / 60.0
-        dow = str(checkin_date.weekday())
-
-        calendar = self._get_employee_calendar(employee)
-        scheduled_end_local = None
-
-        if calendar and calendar.attendance_ids:
-            wk_type = self._get_calendar_week_type(calendar, checkin_date)
-            day_lines = calendar.attendance_ids.filtered(
-                lambda a: a.dayofweek == dow
-                and a.hour_to > a.hour_from
-                and (not wk_type or a.week_type == wk_type)
-            )
-
-            crosses_midnight = any(
-                a.hour_to >= 23.99 and a.hour_from >= 12.0 for a in day_lines
-            ) and checkin_hour >= 15.0
-
-            if crosses_midnight:
-                next_date = checkin_date + timedelta(days=1)
-                next_dow = str(next_date.weekday())
-                next_wk_type = self._get_calendar_week_type(calendar, next_date)
-                next_morning_lines = calendar.attendance_ids.filtered(
-                    lambda a: a.dayofweek == next_dow
-                    and a.hour_to > a.hour_from
-                    and a.hour_to <= 12.0
-                    and (not next_wk_type or a.week_type == next_wk_type)
-                )
-                if next_morning_lines:
-                    end_hour = max(next_morning_lines.mapped("hour_to"))
-                    scheduled_end_local = self._float_to_local_datetime(next_date, end_hour, local_tz)
-                else:
-                    scheduled_end_local = self._float_to_local_datetime(next_date, 7.0, local_tz)
-            elif day_lines:
-                future_lines = day_lines.filtered(lambda a: a.hour_to > checkin_hour)
-                target_lines = future_lines or day_lines
-                end_hour = max(target_lines.mapped("hour_to"))
-                scheduled_end_local = self._float_to_local_datetime(checkin_date, end_hour, local_tz)
-
-        if not scheduled_end_local:
-            scheduled_end_local = checkin_local + timedelta(hours=8)
-
-        scheduled_end_utc = scheduled_end_local.astimezone(pytz.UTC).replace(tzinfo=None)
-
-        next_att = self.env["hr.attendance"].sudo().search([
-            ("employee_id", "=", employee.id),
-            ("check_in", ">", checkin_utc),
-        ], order="check_in asc", limit=1)
-
-        upper_bound = new_checkin_utc - timedelta(seconds=1)
-        if next_att:
-            upper_bound = min(upper_bound, next_att.check_in - timedelta(seconds=1))
-
-        min_end = checkin_utc + timedelta(minutes=1)
-        max_end = min(checkin_utc + timedelta(hours=14), upper_bound)
-        if max_end < min_end:
-            return max(checkin_utc, min(upper_bound, max(checkin_utc, new_checkin_utc)))
-        return max(min_end, min(scheduled_end_utc, max_end))
+        """Delegate expected shift end calculation to hr.attendance for single source of truth."""
+        Attendance = self.env["hr.attendance"].sudo()
+        temp = Attendance.new({"employee_id": employee.id, "check_in": checkin_utc})
+        return temp._get_stale_fallback_checkout(upper_bound_utc=new_checkin_utc - timedelta(seconds=1))
 
     def _close_stale_attendance(self, employee, open_att, new_checkin_utc, local_tz):
         """Close a forgotten open attendance using the employee's scheduled shift end."""
@@ -292,8 +235,8 @@ class HikvisionDevice(models.Model):
                 )
                 return False
 
-        safe_checkout = self._get_scheduled_checkout_for_checkin(
-            employee, open_att.check_in, new_checkin_utc, local_tz
+        safe_checkout = open_att._get_stale_fallback_checkout(
+            upper_bound_utc=new_checkin_utc - timedelta(seconds=1)
         )
         if safe_checkout < open_att.check_in:
             safe_checkout = open_att.check_in
@@ -309,10 +252,9 @@ class HikvisionDevice(models.Model):
             )
             return False
 
-    def _sanitize_open_attendances(self, employee, reference_time, local_tz):
+    def _sanitize_open_attendances(self, employee, reference_time, local_tz, attendance_status=None):
         """Close any stale or out-of-order open attendances that sit before a newer record."""
         Attendance = self.env["hr.attendance"].sudo()
-        max_open_hours = self._get_max_open_shift_hours()
         open_atts = Attendance.search([
             ("employee_id", "=", employee.id),
             ("check_out", "=", False),
@@ -327,7 +269,7 @@ class HikvisionDevice(models.Model):
 
             if next_att:
                 self._close_stale_attendance(employee, att, next_att.check_in, local_tz)
-            elif (reference_time - att.check_in).total_seconds() / 3600.0 > max_open_hours:
+            elif Attendance._should_stale_close_before_punch(employee, att, reference_time, attendance_status):
                 self._close_stale_attendance(employee, att, reference_time, local_tz)
 
     # -------------------------------------------------------------------------
@@ -609,7 +551,6 @@ class HikvisionDevice(models.Model):
     def _process_single_punch(self, employee, pass_time, attendance_status, local_tz, is_mobile=False):
         """Apply a single attendance event on one row per shift."""
         Attendance = self.env["hr.attendance"].sudo()
-        max_open_hours = self._get_max_open_shift_hours()
         is_mobile = bool(is_mobile or attendance_status == "mobilePunch")
 
         has_missing_field = "missing_checkin_punch" in Attendance._fields
@@ -648,7 +589,9 @@ class HikvisionDevice(models.Model):
         if already_covered:
             return "skipped"
 
-        self._sanitize_open_attendances(employee, pass_time, local_tz)
+        self._sanitize_open_attendances(
+            employee, pass_time, local_tz, attendance_status=attendance_status
+        )
 
         open_att = Attendance.search([
             ("employee_id", "=", employee.id),
@@ -665,16 +608,19 @@ class HikvisionDevice(models.Model):
             ]
             if has_missing_field:
                 last_ts_candidates.append(open_att.missing_checkin_punch)
-            last_ts = max(filter(None, last_ts_candidates))
-            if 0 <= (pass_time - last_ts).total_seconds() < 180:
+            recorded_ts = [ts for ts in last_ts_candidates if ts]
+            if any(abs((pass_time - ts).total_seconds()) < 180 for ts in recorded_ts):
+                return "skipped"
+            if pass_time < open_att.check_in:
                 return "skipped"
 
         if attendance_status == "checkIn":
             if open_att:
-                elapsed_hours = (pass_time - open_att.check_in).total_seconds() / 3600.0
-                if elapsed_hours < 0:
-                    return "skipped"
-                if elapsed_hours <= max_open_hours:
+                if Attendance._should_stale_close_before_punch(employee, open_att, pass_time, attendance_status):
+                    closed = self._close_stale_attendance(employee, open_att, pass_time, local_tz)
+                    if not closed:
+                        return "skipped"
+                else:
                     has_open_break = (
                         (open_att.almuerzo_out and not open_att.almuerzo_in)
                         or (open_att.comida_out and not open_att.comida_in)
@@ -684,9 +630,6 @@ class HikvisionDevice(models.Model):
                             employee, pass_time, "checkIn", is_mobile=is_mobile, return_outcome=True
                         )
                         return outcome
-                    return "skipped"
-                closed = self._close_stale_attendance(employee, open_att, pass_time, local_tz)
-                if not closed:
                     return "skipped"
 
             last_closed = Attendance.search([
@@ -714,14 +657,10 @@ class HikvisionDevice(models.Model):
             )
             return outcome
 
-        if pass_time < open_att.check_in:
-            return "skipped"
-
-        if (pass_time - open_att.check_in).total_seconds() / 3600.0 > max_open_hours:
+        if Attendance._should_stale_close_before_punch(employee, open_att, pass_time, attendance_status):
             closed = self._close_stale_attendance(employee, open_att, pass_time, local_tz)
             if not closed:
                 return "skipped"
-            # Preserve the new punch (e.g., mobilePunch or checkOut used as arrival) after closing stale shift
             _rec, outcome = Attendance._process_hikvision_punch(
                 employee, pass_time, attendance_status, is_mobile=is_mobile, return_outcome=True
             )
@@ -876,13 +815,6 @@ class HikvisionDevice(models.Model):
                     else:
                         skipped_count += 1
 
-                try:
-                    self.env.cr.commit()
-                except Exception as commit_err:
-                    _logger.exception("Commit failed for chunk starting at %s: %s", chunk_idx, commit_err)
-                    self.env.cr.rollback()
-                    continue
-
                 job = self.env.context.get('job')
                 if job and parsed_events:
                     try:
@@ -910,11 +842,8 @@ class HikvisionDevice(models.Model):
             return summary
 
         except Exception as e:
-            try:
-                self.env.cr.rollback()
-            except Exception:
-                pass
-            raise e
+            _logger.exception("Error in job_download_all_attendance: %s", e)
+            raise
 
     # -------------------------------------------------------------------------
     # EMPLOYEE SYNC (SAFE MODE: MATCH EXISTING ONLY, PRESERVE ODOO NAMES)
@@ -981,7 +910,6 @@ class HikvisionDevice(models.Model):
         self.ensure_one()
         tz = local_tz or self._get_local_tz()
 
-        # Verify against your terminal whether minor 181 represents Card ('4') or Password ('3')
         minor_to_attendance_type = {
             38: '1',    # Fingerprint
             75: '15',   # Face
