@@ -300,7 +300,7 @@ class HikvisionDevice(models.Model):
 
         try:
             with self.env.cr.savepoint():
-                open_att.sudo().write({"check_out": safe_checkout})
+                open_att.sudo().write({"check_out": safe_checkout, "auto_closed_checkout": True})
             return True
         except (ValidationError, UserError) as exc:
             _logger.warning(

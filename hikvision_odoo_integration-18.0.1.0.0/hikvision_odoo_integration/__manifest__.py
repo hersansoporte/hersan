@@ -21,7 +21,7 @@
 ################################################################################
 {
     'name': 'Hikvision Odoo Integration',
-    'version': '18.0.1.0.2',
+    'version': '18.0.1.0.3',
     'category': 'Discuss',
     'summary': 'Hikvision Biometric Device Integration with Employee Management',
     'description': """Automatically sync attendance data between Hikvision biometric devices and Odoo. 
