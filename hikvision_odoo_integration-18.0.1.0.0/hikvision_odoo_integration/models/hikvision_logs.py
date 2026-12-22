@@ -78,6 +78,11 @@ class HrAttendance(models.Model):
     almuerzo_in = fields.Datetime(string='Regreso Almuerzo', readonly=True)
     comida_out = fields.Datetime(string='Salida Comida', readonly=True)
     comida_in = fields.Datetime(string='Regreso Comida', readonly=True)
+    auto_closed_checkout = fields.Boolean(
+        string='Cierre autom\u00e1tico de salida',
+        readonly=True,
+        default=False,
+    )
     missing_checkin_punch = fields.Datetime(
         string='Primer registro sin entrada',
         readonly=True,
@@ -452,6 +457,7 @@ class HrAttendance(models.Model):
         'comida_in',
         'missing_checkin_punch',
         'wrong_checkout_as_checkin',
+        'auto_closed_checkout',
         'excepcion_autorizada',
         'motivo_excepcion',
         'nota_excepcion',
@@ -538,10 +544,10 @@ class HrAttendance(models.Model):
                 if com_mins > allowed_com:
                     notes.append(f"Regresó tarde de la comida ({com_mins} min / {allowed_com} min)")
 
-            stale_close_label = False
+            stale_close_note = False
             if attendance.check_out:
                 if attendance.check_out <= attendance.check_in:
-                    stale_close_label = 'hora de entrada'
+                    stale_close_note = "Sin checada de salida (cerrado con hora de entrada)"
                 else:
                     for fname, label in (
                         ('comida_in', 'regreso de comida'),
@@ -550,11 +556,13 @@ class HrAttendance(models.Model):
                         ('almuerzo_out', 'salida a almuerzo'),
                     ):
                         if attendance[fname] and attendance.check_out == attendance[fname]:
-                            stale_close_label = label
+                            stale_close_note = f"Sin checada de salida (cerrado con {label})"
                             break
+                    if not stale_close_note and attendance.auto_closed_checkout:
+                        stale_close_note = "Sin checada de salida (cerrado autom\u00e1tico con fin de turno)"
 
-            if stale_close_label:
-                notes.append(f"Sin checada de salida (cerrado con {stale_close_label})")
+            if stale_close_note:
+                notes.append(stale_close_note)
                 if afternoon_leave:
                     lv_s = pytz.UTC.localize(afternoon_leave.date_from).astimezone(local_tz).strftime('%H:%M')
                     lv_e = pytz.UTC.localize(afternoon_leave.date_to).astimezone(local_tz).strftime('%H:%M')
@@ -654,12 +662,15 @@ class HrAttendance(models.Model):
                 if rec.employee_id and rec.check_in:
                     w_start, w_end = rec._get_week_bounds_utc(rec.employee_id, rec.check_in)
                     prev_weeks.add((rec.employee_id.id, w_start, w_end))
-        res = super().write(vals)
+        write_vals = dict(vals)
+        if 'check_out' in write_vals and 'auto_closed_checkout' not in write_vals:
+            write_vals['auto_closed_checkout'] = False
+        res = super().write(write_vals)
         trigger_fields = {
             'employee_id', 'check_in', 'check_out',
             'almuerzo_out', 'almuerzo_in', 'comida_out', 'comida_in', 'worked_hours',
         }
-        if trigger_fields.intersection(vals.keys()):
+        if trigger_fields.intersection(write_vals.keys()):
             self._recompute_sibling_week_records(extra_weeks=prev_weeks)
         return res
 
@@ -721,6 +732,8 @@ class HrAttendance(models.Model):
             return False
 
         write_vals = dict(vals)
+        if is_stale_close:
+            write_vals.setdefault('auto_closed_checkout', True)
         if 'check_out' in write_vals and write_vals['check_out'] and attendance.check_in:
             if write_vals['check_out'] < attendance.check_in:
                 if is_stale_close:
@@ -766,7 +779,7 @@ class HrAttendance(models.Model):
         ], order='check_in desc', limit=1)
 
         if open_att and (punch_dt - open_att.check_in).total_seconds() / 3600.0 > self.MAX_OPEN_SHIFT_HOURS:
-            fallback_out = open_att._get_stale_fallback_checkout()
+            fallback_out = open_att._get_stale_fallback_checkout(upper_bound_utc=punch_dt - timedelta(seconds=1))
             self._safe_attendance_write(open_att, {'check_out': fallback_out}, is_stale_close=True)
             open_att = self.env['hr.attendance']
 
@@ -899,22 +912,54 @@ class HrAttendance(models.Model):
         return _ret(open_att or self.env['hr.attendance'], 'skipped')
 
 
-    def _get_stale_fallback_checkout(self):
-        """Return last verified punch for stale open-shift closure (never credits future hours)."""
+    def _get_stale_fallback_checkout(self, upper_bound_utc=None):
+        """Return scheduled shift end for stale open-shift closure (capped to avoid overlaps)."""
         self.ensure_one()
-        return (
-            self.comida_in
-            or self.comida_out
-            or self.almuerzo_in
-            or self.almuerzo_out
-            or self.check_in
-        )
+        punches = [
+            dt for dt in (
+                self.check_in,
+                self.almuerzo_out,
+                self.almuerzo_in,
+                self.comida_out,
+                self.comida_in,
+            ) if dt
+        ]
+        last_punch = max(punches) if punches else self.check_in
+        if not self.check_in:
+            return last_punch
+
+        candidate = last_punch
+        if self.employee_id:
+            sched = self._get_scheduled_shift_info(self.employee_id, self.check_in)
+            sched_end = sched.get('end_utc')
+            if sched_end and sched_end > self.check_in:
+                candidate = max(sched_end, last_punch)
+
+        max_end = max(self.check_in + timedelta(hours=14), last_punch)
+        candidate = min(candidate, max_end)
+
+        bound = upper_bound_utc
+        if self.employee_id:
+            next_att = self.sudo().search([
+                ('employee_id', '=', self.employee_id.id),
+                ('id', '!=', self.id),
+                ('check_in', '>', self.check_in),
+            ], order='check_in asc', limit=1)
+            if next_att:
+                next_bound = next_att.check_in - timedelta(seconds=1)
+                bound = min(bound, next_bound) if bound else next_bound
+
+        if bound and candidate > bound:
+            candidate = bound
+
+        return max(self.check_in, candidate)
 
     @api.model
     def _cron_close_stale_attendances(self, max_open_hours=None):
         """Versioned replacement for DB server action 1393 (cron 82)."""
         hours = self.MAX_OPEN_SHIFT_HOURS if max_open_hours is None else float(max_open_hours)
-        cutoff = fields.Datetime.now() - timedelta(hours=hours)
+        now_utc = fields.Datetime.now()
+        cutoff = now_utc - timedelta(hours=hours)
         open_atts = self.sudo().search([
             ('check_out', '=', False),
             ('check_in', '<=', cutoff),
@@ -935,7 +980,7 @@ class HrAttendance(models.Model):
         for att in open_atts:
             if att.id in locked_ids:
                 continue
-            fallback_out = att._get_stale_fallback_checkout()
+            fallback_out = att._get_stale_fallback_checkout(upper_bound_utc=now_utc - timedelta(seconds=1))
             if self._safe_attendance_write(att, {'check_out': fallback_out}, is_stale_close=True):
                 closed_count += 1
         _logger.info(
